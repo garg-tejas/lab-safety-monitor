@@ -45,7 +45,7 @@ class AvailabilityTests(unittest.TestCase):
         self.settings = SimpleNamespace(
             PPE_PROMPTS=["lab coat"], DETECTION_CONFIDENCE_THRESHOLD=0.5,
             REQUIRED_PPE=[], USE_MOCK_FACE=False, USE_MOCK_DETECTOR=False,
-            DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3,
+            DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
         )
         self.fake_torch = module("torch", cuda=SimpleNamespace(is_available=lambda: False), float32="float32")
         self.patch = patch.dict(sys.modules, {
@@ -137,7 +137,7 @@ class AvailabilityTests(unittest.TestCase):
     def test_failed_job_initialization_records_error_before_video_or_database_access(self):
         pipeline = SimpleNamespace(initialize=Mock(side_effect=self.error("Missing local weights")))
         manager = SimpleNamespace(update_job=Mock())
-        process = isolated_function("api/routes/stream.py", "process_video_task", {
+        process = isolated_function("api/routes/stream.py", "_run_job", {
             "get_pipeline": lambda: pipeline, "processing_manager": manager, "ModelUnavailableError": self.error,
         })
         asyncio.run(process("job-1", "example.mp4"))
@@ -155,7 +155,7 @@ class AvailabilityTests(unittest.TestCase):
 
     def pipeline(self, detector):
         sys.modules["app.ml.detector_factory"] = module("app.ml.detector_factory", get_detector=lambda: detector)
-        temporal = SimpleNamespace(clear_all=Mock())
+        temporal = SimpleNamespace(clear_all=Mock(), begin_frame=Mock(), prune_idle=Mock())
         sys.modules["app.ml.temporal_filter"] = module("app.ml.temporal_filter", get_temporal_filter=lambda: temporal)
         sys.modules["app.ml.mask_utils"] = module("app.ml.mask_utils", draw_person_with_ppe=Mock(), draw_frame_info=Mock())
         return load("app.ml.pipeline", "ml/pipeline.py").DetectionPipeline()
