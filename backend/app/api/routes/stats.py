@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timedelta
-from typing import List
 
 from ..deps import get_database
 from ...models.event import ComplianceEvent
@@ -39,12 +38,12 @@ async def get_summary_stats(db: AsyncSession = Depends(get_database)):
 
     # Violations
     total_violations_query = select(func.count(ComplianceEvent.id)).where(
-        ComplianceEvent.is_violation == True
+        ComplianceEvent.is_violation.is_(True)
     )
     total_violations = await db.scalar(total_violations_query) or 0
 
     today_violations_query = select(func.count(ComplianceEvent.id)).where(
-        ComplianceEvent.is_violation == True, ComplianceEvent.timestamp >= today_start
+        ComplianceEvent.is_violation.is_(True), ComplianceEvent.timestamp >= today_start
     )
     today_violations = await db.scalar(today_violations_query) or 0
 
@@ -91,7 +90,7 @@ async def get_violation_timeline(
             func.count(ComplianceEvent.id).label("count"),
         )
         .where(
-            ComplianceEvent.is_violation == True,
+            ComplianceEvent.is_violation.is_(True),
             ComplianceEvent.timestamp >= start_date,
         )
         .group_by(func.date(ComplianceEvent.timestamp))
@@ -110,7 +109,7 @@ async def get_violations_by_ppe(db: AsyncSession = Depends(get_database)):
     # This would require JSON querying which varies by database
     # For SQLite, we'll do it in Python
     query = select(ComplianceEvent.missing_ppe).where(
-        ComplianceEvent.is_violation == True
+        ComplianceEvent.is_violation.is_(True)
     )
 
     result = await db.execute(query)

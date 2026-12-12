@@ -3,7 +3,6 @@ from sqlalchemy import (
     String,
     DateTime,
     Boolean,
-    Float,
     ForeignKey,
     JSON,
     Integer,

@@ -14,7 +14,7 @@ import torch
 import numpy as np
 import logging
 from PIL import Image
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 from ..core.config import settings
 from ..core.model_status import ModelUnavailableError
 

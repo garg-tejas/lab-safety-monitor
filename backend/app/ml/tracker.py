@@ -240,14 +240,6 @@ class DeepSORTTracker:
         for det_idx in unmatched_dets_final:
             self._create_track(detections[det_idx])
 
-        # Mark unmatched tracks
-        unmatched_track_objs = [confirmed_tracks[i] for i in unmatched_tracks_conf] + [
-            tentative_tracks[i] for i in unmatched_tracks_tent
-        ]
-        for track in unmatched_track_objs:
-            # No update needed, time_since_update already incremented
-            pass
-
         # Update track states
         self._update_track_states()
 

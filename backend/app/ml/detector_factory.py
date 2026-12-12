@@ -4,10 +4,13 @@ Detector Factory
 Factory pattern to create and return the appropriate detector based on configuration.
 """
 
-from typing import Union
+from typing import TYPE_CHECKING, Union
 from ..core.config import settings
 from .sam3_detector import SAM3Detector, get_detector as get_sam3_detector
 from .yolov11_detector import YOLOv11Detector, get_yolov11_detector
+
+if TYPE_CHECKING:
+    from .hybrid_detector import HybridDetector
 
 _mock_detector = None
 

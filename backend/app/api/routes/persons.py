@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 from typing import List, Optional
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from ..deps import get_database
 from ...models.person import Person
@@ -18,8 +18,7 @@ class PersonResponse(BaseModel):
     violation_count: float
     compliance_rate: float
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class PersonUpdate(BaseModel):

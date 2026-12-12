@@ -156,13 +156,13 @@ class StreamProcessor:
         try:
             # Try to add frame to queue (non-blocking)
             self.frame_queue.put_nowait((frame, video_source))
-        except:
+        except Exception:
             # Queue is full - drop oldest frame and add new one
             try:
                 self.frame_queue.get_nowait()  # Remove oldest
                 self.frame_queue.put_nowait((frame, video_source))
                 logger.debug("Frame queue full, dropped oldest frame")
-            except:
+            except Exception:
                 pass
     
     def get_latest_result(self, fallback_frame: Optional[np.ndarray] = None) -> Dict[str, Any]:

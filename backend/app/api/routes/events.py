@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 from typing import List, Optional
-from datetime import datetime, timedelta
-from pydantic import BaseModel
+from datetime import datetime
+from pydantic import BaseModel, ConfigDict
 
 from ..deps import get_database
 from ...models.event import ComplianceEvent
@@ -26,8 +26,7 @@ class EventResponse(BaseModel):
     duration_frames: int = 1
     is_ongoing: bool = True
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class EventsListResponse(BaseModel):
@@ -57,7 +56,7 @@ async def get_events(
     if person_id:
         query = query.where(ComplianceEvent.person_id == person_id)
     if violations_only:
-        query = query.where(ComplianceEvent.is_violation == True)
+        query = query.where(ComplianceEvent.is_violation.is_(True))
     if start_date:
         query = query.where(ComplianceEvent.timestamp >= start_date)
     if end_date:
@@ -102,7 +101,7 @@ async def get_recent_violations(
     """Get recent violation events."""
     query = (
         select(ComplianceEvent)
-        .where(ComplianceEvent.is_violation == True)
+        .where(ComplianceEvent.is_violation.is_(True))
         .order_by(desc(ComplianceEvent.timestamp))
         .limit(limit)
     )

@@ -237,7 +237,7 @@ class YOLOv11Detector:
             class_detections[class_id].append(det)
 
         merged = []
-        for class_id, class_dets in class_detections.items():
+        for class_dets in class_detections.values():
             if len(class_dets) == 1:
                 merged.append(class_dets[0])
                 continue

@@ -10,9 +10,8 @@ Wrapper for SAM 2 (Segment Anything Model 2) with:
 
 import numpy as np
 import logging
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional
 from pathlib import Path
-import os
 
 try:
     import torch
