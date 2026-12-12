@@ -1,4 +1,4 @@
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any
 from datetime import datetime
 from uuid import uuid4
 
@@ -9,7 +9,7 @@ from ..core.config import settings
 from ..core.websocket import manager as ws_manager
 from ..services.event_service import EventService
 from ..services.person_service import PersonService
-from ..services.deduplication import get_deduplication_manager, DeduplicationManager
+from ..services.deduplication import get_deduplication_manager
 
 
 def to_python_type(value):
@@ -189,6 +189,19 @@ class PersistenceManager:
                 )
 
                 created_events += 1
+
+        # Tracks that left the scene must not leave their events open forever.
+        seen_ids = {p["person_id"] for p in persons if p.get("person_id")}
+        for event_id, end_frame, final in self.dedup_manager.expire_unseen(
+            result.get("video_source", "unknown"), seen_ids, frame_number, settings.TRACK_IDLE_FRAMES
+        ):
+            await self.event_service.close_event(
+                event_id=event_id,
+                end_frame=end_frame,
+                end_timestamp=timestamp,
+                final_missing_ppe=final["ppe"],
+            )
+            closed_events += 1
 
         await self.session.commit()
 

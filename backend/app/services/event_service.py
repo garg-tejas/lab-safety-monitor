@@ -47,6 +47,7 @@ class EventService:
             duration_frames=1,
         )
         self.session.add(event)
+        await self.session.flush()  # assigns event.id, which dedup and broadcasts need
         return event
 
     async def close_event(

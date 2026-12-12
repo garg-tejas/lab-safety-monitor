@@ -15,8 +15,8 @@ Improved logic:
 - Handles transitions smoothly without creating duplicates
 """
 
-from typing import Dict, List, Optional, Set, Tuple
-from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+from dataclasses import dataclass
 from datetime import datetime
 
 
@@ -32,6 +32,7 @@ class ActiveViolation:
     start_timestamp: datetime
     last_frame: int
     video_source: str
+    last_seen_frame: int = 0
 
 
 class DeduplicationManager:
@@ -78,6 +79,8 @@ class DeduplicationManager:
 
         active = self.active_violations.get(key)
         has_current_violation = bool(current_ppe or current_actions)
+        if active:
+            active.last_seen_frame = frame_number
 
         # Case 1: No active violation and no current violation
         if not active and not has_current_violation:
@@ -99,22 +102,10 @@ class DeduplicationManager:
 
         # Case 4: Active violation and still has violations
         if active and has_current_violation:
-            # Check if violations have changed significantly
+            # A new event starts only when both sides report PPE and the sets are
+            # dissimilar; subsets and >=50% overlap are occlusion noise, not a change.
             ppe_changed = not self._is_similar_violation(current_ppe, active.missing_ppe)
-            actions_changed = current_actions != active.actions
-
-            # Use more lenient logic: only create new event if BOTH types change completely
-            # or if one was empty and now has violations (significant change)
-            significant_change = False
-
-            # Significant change scenarios:
-            # 1. Had no PPE violations, now has PPE violations (AND it's not a subset)
-            # 2. Had PPE violations, now has completely different PPE violations
-            # 3. Action violations changed (these are instant, so any change is significant)
-
-            if ppe_changed and current_ppe and active.missing_ppe:
-                # Both had PPE, but they're completely different
-                significant_change = True
+            significant_change = ppe_changed and bool(current_ppe) and bool(active.missing_ppe)
 
             if significant_change:
                 # End old event, create new one
@@ -191,7 +182,36 @@ class DeduplicationManager:
             start_timestamp=timestamp,
             last_frame=frame_number,
             video_source=video_source,
+            last_seen_frame=frame_number,
         )
+
+    def expire_unseen(
+        self,
+        video_source: str,
+        seen_person_ids: Iterable[str],
+        frame_number: int,
+        max_idle_frames: int,
+    ) -> List[Tuple[str, int, Dict[str, List[str]]]]:
+        """Close violations whose track has been absent for more than `max_idle_frames`.
+
+        Returns (event_id, end_frame, final_violations) for each expired event; the end
+        frame is the last frame the person was seen.
+        """
+        seen = set(seen_person_ids)
+        expired = []
+        for key, violation in list(self.active_violations.items()):
+            if violation.video_source != video_source or violation.person_id in seen:
+                continue
+            if frame_number - violation.last_seen_frame > max_idle_frames:
+                expired.append(
+                    (
+                        violation.event_id,
+                        violation.last_seen_frame,
+                        {"ppe": sorted(violation.missing_ppe), "actions": sorted(violation.actions)},
+                    )
+                )
+                del self.active_violations[key]
+        return expired
 
     def get_active_violation(
         self, person_id: str, video_source: str

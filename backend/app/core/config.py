@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     # Database
-    DATABASE_URL: str = "sqlite+aiosqlite:///./marketwise.db"
+    DATABASE_URL: str = "sqlite+aiosqlite:///./sentinelvision.db"
 
     # Detector settings
     DETECTOR_TYPE: str = Field(default="hybrid")
@@ -58,6 +58,11 @@ class Settings(BaseSettings):
 
     # Temporal filtering
     FRAME_SAMPLE_RATE: int = 10
+    TRACK_IDLE_FRAMES: int = Field(default=30, ge=1)  # frames before a vanished track's event is closed
+
+    # Uploads and jobs
+    MAX_UPLOAD_MB: int = Field(default=500, ge=1)
+    MAX_RETAINED_JOBS: int = Field(default=100, ge=1)
     TEMPORAL_BUFFER_SIZE: int = 3
     TEMPORAL_VIOLATION_MIN_FRAMES: int = 2
     TEMPORAL_VIOLATION_MIN_FRAMES_CLEAR: int = (
