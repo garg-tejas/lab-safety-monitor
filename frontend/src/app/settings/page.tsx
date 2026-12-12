@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { PageHeader, StatusBadge } from "@/components/page-header";
-import { MotionWrapper, StaggerContainer, StaggerItem } from "@/components/motion-wrapper";
+import { PageHeader } from "@/components/page-header";
+import { MotionWrapper } from "@/components/motion-wrapper";
 import {
   Settings,
   Palette,

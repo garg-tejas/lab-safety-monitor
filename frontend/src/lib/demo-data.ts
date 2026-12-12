@@ -8,7 +8,6 @@ import type { SummaryStats, ComplianceEvent, Person, TimelineData, PPEBreakdown,
 // Generate timestamps relative to current time
 const now = new Date();
 const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
 
 function hoursAgo(hours: number): string {
     return new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString();

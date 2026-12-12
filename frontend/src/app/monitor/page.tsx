@@ -1,5 +1,6 @@
 "use client";
 
+/* eslint-disable @next/next/no-img-element -- the live feed is an MJPEG stream, which next/image cannot serve */
 import { useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";

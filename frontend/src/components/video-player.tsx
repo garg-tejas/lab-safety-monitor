@@ -299,6 +299,7 @@ export function VideoProcessor() {
                   Your browser does not support the video tag.
                 </video>
               ) : isStreaming ? (
+                // eslint-disable-next-line @next/next/no-img-element -- MJPEG stream, not optimizable
                 <img
                   src={api.getProcessedVideoStreamUrl(viewingJobId)}
                   alt="Processed video stream"

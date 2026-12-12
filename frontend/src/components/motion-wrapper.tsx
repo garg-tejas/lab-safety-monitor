@@ -133,16 +133,6 @@ interface StaggerContainerProps {
   initialDelay?: number;
 }
 
-const staggerContainerVariants: Variants = {
-  initial: {},
-  enter: {
-    transition: {
-      staggerChildren: 0.08,
-      delayChildren: 0.1,
-    },
-  },
-};
-
 export function StaggerContainer({
   children,
   className,
@@ -176,7 +166,7 @@ interface StaggerItemProps {
   index?: number;
 }
 
-export function StaggerItem({ children, className, index = 0 }: StaggerItemProps) {
+export function StaggerItem({ children, className }: StaggerItemProps) {
   return (
     <motion.div
       variants={staggerChildVariants}
@@ -295,7 +285,7 @@ interface CountUpProps {
   className?: string;
 }
 
-export function CountUp({ value, duration = 1, className }: CountUpProps) {
+export function CountUp({ value, className }: CountUpProps) {
   return (
     <motion.span
       initial={{ opacity: 0 }}

@@ -1,15 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import api, {
-  SummaryStats,
-  ComplianceEvent,
-  Person,
-  TimelineData,
-  PPEBreakdown,
-  ProcessingJob,
-  VideoFile,
-} from "@/lib/api";
+import api from "@/lib/api";
 import {
   demoStats,
   demoTimeline,
