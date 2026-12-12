@@ -25,6 +25,7 @@ from ...core.config import settings
 from ...core.database import async_session
 from ...ml.pipeline import get_pipeline
 from ...core.model_status import ModelUnavailableError
+from ...core.paths import resolve_video, safe_video_name
 from ...services.persistence import PersistenceManager
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,10 @@ class VideoProcessingManager:
         self.jobs: Dict[str, Dict[str, Any]] = {}
 
     def create_job(self, video_path: str, filename: str) -> str:
-        """Create a new processing job."""
+        """Create a new processing job, evicting the oldest finished jobs beyond the cap."""
+        finished = [j for j, v in self.jobs.items() if v["status"] in ("completed", "failed")]
+        for old in finished[: max(0, len(self.jobs) - settings.MAX_RETAINED_JOBS + 1)]:
+            del self.jobs[old]
         job_id = str(uuid.uuid4())
         self.jobs[job_id] = {
             "id": job_id,
@@ -105,26 +109,32 @@ processing_manager = VideoProcessingManager()
 @router.post("/upload")
 async def upload_video(file: UploadFile = File(...)):
     """Upload a video file for processing."""
-    if not file.filename.endswith((".mp4", ".avi", ".mov", ".mkv", ".webm")):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid video format. Supported: mp4, avi, mov, mkv, webm",
-        )
+    try:
+        name = safe_video_name(file.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
-    # Ensure videos directory exists
     settings.VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Save to videos directory
-    video_path = settings.VIDEOS_DIR / file.filename
-
-    with open(video_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
+    video_path = settings.VIDEOS_DIR / name
+    limit = settings.MAX_UPLOAD_MB * 1024 * 1024
+    written = 0
+    try:
+        with open(video_path, "wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                written += len(chunk)
+                if written > limit:
+                    raise HTTPException(
+                        status_code=413, detail=f"Upload exceeds {settings.MAX_UPLOAD_MB} MB"
+                    )
+                f.write(chunk)
+    except HTTPException:
+        video_path.unlink(missing_ok=True)
+        raise
 
     return JSONResponse(
         {
             "message": "Video uploaded successfully",
-            "filename": file.filename,
+            "filename": name,
             "path": str(video_path),
         }
     )
@@ -140,17 +150,12 @@ async def start_video_processing(
 
     Returns a job_id that can be used to track progress.
     """
-    video_path = request.video_path
-
-    # Validate video exists
-    path = Path(video_path)
-    if not path.exists():
-        # Try in videos directory
-        path = settings.VIDEOS_DIR / video_path
-        if not path.exists():
-            raise HTTPException(
-                status_code=404, detail=f"Video not found: {video_path}"
-            )
+    try:
+        path = resolve_video(settings.VIDEOS_DIR, request.video_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Video not found: {request.video_path}")
 
     # Create processing job
     job_id = processing_manager.create_job(str(path), path.name)
@@ -165,12 +170,17 @@ async def start_video_processing(
     }
 
 
-async def process_video_task(job_id: str, video_path: str):
-    """
-    Background task to process a video file.
+_job_lock = asyncio.Lock()
 
-    Creates an annotated output video and uses event deduplication.
-    """
+
+async def process_video_task(job_id: str, video_path: str):
+    """Run jobs one at a time: the shared pipeline holds per-video temporal state."""
+    async with _job_lock:
+        await _run_job(job_id, video_path)
+
+
+async def _run_job(job_id: str, video_path: str):
+    """Process a video into an annotated output and deduplicated events."""
     processing_manager.update_job(job_id, status="processing")
 
     pipeline = get_pipeline()
@@ -218,79 +228,65 @@ async def process_video_task(job_id: str, video_path: str):
     total_unique_events = 0
     unique_persons = set()
 
+    frames = pipeline.process_video(video_path)
+    done = object()
+    failure: Optional[str] = None
     try:
-        for result in pipeline.process_video(video_path):
-            processed_count += 1
+        async with async_session() as session:
+            persistence = PersistenceManager(session)
+            try:
+                while True:
+                    # Inference is blocking CPU/GPU work; keep it off the event loop.
+                    result = await asyncio.to_thread(next, frames, done)
+                    if result is done:
+                        break
+                    processed_count += 1
+                    result["video_source"] = video_path
 
-            # Add video_source to result for persistence
-            result["video_source"] = video_path
+                    annotated_frame = result.get("annotated_frame")
+                    if annotated_frame is not None and video_writer.isOpened():
+                        video_writer.write(annotated_frame)
 
-            # Write annotated frame to output video
-            annotated_frame = result.get("annotated_frame")
-            if annotated_frame is not None and video_writer.isOpened():
-                video_writer.write(annotated_frame)
+                    persist_result = await persistence.persist_frame_results(result, annotated_frame)
+                    total_unique_events += persist_result.get("created_events", 0)
 
-            # Persist with deduplication - process all persons, not just events
-            async with async_session() as session:
-                persistence = PersistenceManager(session)
-                persist_result = await persistence.persist_frame_results(
-                    result, result.get("annotated_frame")
-                )
-                total_unique_events += persist_result.get("created_events", 0)
+                    for person in result.get("persons", []):
+                        if person.get("person_id"):
+                            unique_persons.add(person["person_id"])
 
-            # Track unique persons
-            for person in result.get("persons", []):
-                if person.get("person_id"):
-                    unique_persons.add(person["person_id"])
-
-            # Update progress
-            progress = int((processed_count * frame_skip / total_frames) * 100)
-            processing_manager.update_job(
-                job_id,
-                processed_frames=processed_count,
-                progress=min(progress, 100),
-                violations_count=total_unique_events,  # Now shows unique events
-                unique_events=total_unique_events,
-                persons_count=len(unique_persons),
-            )
-
-            # Small delay to prevent blocking
-            await asyncio.sleep(0.001)
-
-        # Finalize: close any remaining open violations
-        if pipeline.status()["inference_mode"] != "mock":
-            async with async_session() as session:
-                persistence = PersistenceManager(session)
-                closed_count = await persistence.finalize_video_processing(video_path)
-                total_unique_events += closed_count
-
-        # Close video writer
-        video_writer.release()
-
-        processing_manager.update_job(
-            job_id,
-            status="completed",
-            progress=100,
-            violations_count=total_unique_events,
-            unique_events=total_unique_events,
-            output_video=str(output_path) if output_path.exists() else None,
-        )
-
+                    progress = int((processed_count * frame_skip / total_frames) * 100) if total_frames else 0
+                    processing_manager.update_job(
+                        job_id,
+                        processed_frames=processed_count,
+                        progress=min(progress, 99),
+                        violations_count=total_unique_events,
+                        unique_events=total_unique_events,
+                        persons_count=len(unique_persons),
+                    )
+            finally:
+                # Close whatever is still open, whether the job finished or failed.
+                if pipeline.status()["inference_mode"] != "mock":
+                    await persistence.finalize_video_processing(video_path)
     except ModelUnavailableError as exc:
+        failure = str(exc)
+    except Exception as exc:
+        logger.exception("Video job %s failed", job_id)
+        failure = f"{type(exc).__name__}: {exc}"[:300]
+    finally:
+        frames.close()
         video_writer.release()
-        processing_manager.update_job(job_id, status="failed", error=str(exc))
-    except Exception as e:
-        video_writer.release()
-        import traceback
 
-        # Get full traceback for better error reporting
-        error_trace = "".join(traceback.format_exception(type(e), e, e.__traceback__))
-        # Convert numpy types to strings for JSON serialization
-        error_msg = str(e)
-        # Limit error message length to prevent issues
-        if len(error_trace) > 1000:
-            error_trace = error_trace[:1000] + "... (truncated)"
-        processing_manager.update_job(job_id, status="failed", error=error_trace)
+    if failure:
+        processing_manager.update_job(job_id, status="failed", error=failure)
+        return
+    processing_manager.update_job(
+        job_id,
+        status="completed",
+        progress=100,
+        violations_count=total_unique_events,
+        unique_events=total_unique_events,
+        output_video=str(output_path) if output_path.exists() else None,
+    )
 
 
 @router.get("/jobs")
@@ -330,8 +326,11 @@ async def list_uploaded_videos():
 @router.delete("/videos/{filename}")
 async def delete_video(filename: str):
     """Delete an uploaded video."""
-    video_path = settings.VIDEOS_DIR / filename
-    if not video_path.exists():
+    try:
+        video_path = resolve_video(settings.VIDEOS_DIR, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Video not found: {filename}")
 
     video_path.unlink()
@@ -348,6 +347,26 @@ async def get_processing_status():
         "active_jobs": len(active_jobs),
         "total_jobs": len(processing_manager.jobs),
     }
+
+
+@router.get("/processed/list")
+async def list_processed_videos():
+    """List all processed/annotated videos."""
+    processed_dir = settings.PROCESSED_DIR
+    if not processed_dir.exists():
+        return {"videos": []}
+
+    videos = []
+    for path in processed_dir.glob("*.mp4"):
+        videos.append(
+            {
+                "filename": path.name,
+                "path": str(path),
+                "size_mb": round(path.stat().st_size / (1024 * 1024), 2),
+            }
+        )
+
+    return {"videos": videos}
 
 
 @router.get("/processed/{job_id}")
@@ -424,26 +443,6 @@ async def stream_processed_video(job_id: str):
     return StreamingResponse(
         generate_frames(), media_type="multipart/x-mixed-replace; boundary=frame"
     )
-
-
-@router.get("/processed/list")
-async def list_processed_videos():
-    """List all processed/annotated videos."""
-    processed_dir = settings.PROCESSED_DIR
-    if not processed_dir.exists():
-        return {"videos": []}
-
-    videos = []
-    for path in processed_dir.glob("*.mp4"):
-        videos.append(
-            {
-                "filename": path.name,
-                "path": str(path),
-                "size_mb": round(path.stat().st_size / (1024 * 1024), 2),
-            }
-        )
-
-    return {"videos": videos}
 
 
 @router.delete("/processed/{job_id}")
