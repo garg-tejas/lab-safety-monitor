@@ -20,8 +20,6 @@ dependencies = [
     "uvicorn[standard]>=0.32.0",
     "websockets>=13.0",
     "wsproto>=1.2.0",
-    "requests>=2.32.0",  # For manual model downloads
-    "tqdm>=4.66.0",  # Progress bars for downloads
     # ML Models
     "ultralytics>=8.3.0",  # YOLOv8
     "huggingface-hub>=0.26.0",

@@ -1,0 +1,420 @@
+{
+  "kind": "simulation: synthetic detector noise, no video and no model",
+  "protocol": {
+    "fps": 10,
+    "clip_seconds": 60,
+    "clips": 40,
+    "seeds": 10,
+    "iou_threshold": 0.5,
+    "scenarios": {
+      "light noise": {
+        "miss": 0.05,
+        "false_alarm": 0.01,
+        "burst": 1
+      },
+      "moderate noise": {
+        "miss": 0.15,
+        "false_alarm": 0.03,
+        "burst": 1
+      },
+      "heavy noise": {
+        "miss": 0.3,
+        "false_alarm": 0.05,
+        "burst": 1
+      },
+      "moderate noise in bursts": {
+        "miss": 0.15,
+        "false_alarm": 0.03,
+        "burst": 4
+      }
+    },
+    "variants": {
+      "raw": {
+        "buffer_size": 1,
+        "min_frames_for_violation": 1,
+        "min_frames_for_clear": 1,
+        "confidence_threshold": 0.4
+      },
+      "ema": {
+        "buffer_size": 3,
+        "fusion_strategy": "ema",
+        "ema_alpha": 0.7,
+        "min_frames_for_violation": 1,
+        "min_frames_for_clear": 1,
+        "confidence_threshold": 0.4
+      },
+      "ema + hysteresis (default)": {
+        "buffer_size": 3,
+        "fusion_strategy": "ema",
+        "ema_alpha": 0.7,
+        "min_frames_for_violation": 2,
+        "min_frames_for_clear": 3,
+        "confidence_threshold": 0.4
+      },
+      "ema + 1 s hysteresis": {
+        "buffer_size": 10,
+        "fusion_strategy": "ema",
+        "ema_alpha": 0.7,
+        "min_frames_for_violation": 5,
+        "min_frames_for_clear": 10,
+        "confidence_threshold": 0.4
+      }
+    }
+  },
+  "results": {
+    "light noise": {
+      "raw": {
+        "precision": {
+          "mean": 0.042,
+          "stdev": 0.008
+        },
+        "recall": {
+          "mean": 0.415,
+          "stdev": 0.069
+        },
+        "events_per_real_event": {
+          "mean": 9.838,
+          "stdev": 0.415
+        },
+        "false_alerts_per_minute": {
+          "mean": 9.422,
+          "stdev": 0.447
+        },
+        "onset_delay_seconds": {
+          "mean": 1.303,
+          "stdev": 0.298
+        }
+      },
+      "ema": {
+        "precision": {
+          "mean": 0.048,
+          "stdev": 0.009
+        },
+        "recall": {
+          "mean": 0.412,
+          "stdev": 0.067
+        },
+        "events_per_real_event": {
+          "mean": 8.582,
+          "stdev": 0.439
+        },
+        "false_alerts_per_minute": {
+          "mean": 8.17,
+          "stdev": 0.479
+        },
+        "onset_delay_seconds": {
+          "mean": 1.315,
+          "stdev": 0.292
+        }
+      },
+      "ema + hysteresis (default)": {
+        "precision": {
+          "mean": 0.852,
+          "stdev": 0.039
+        },
+        "recall": {
+          "mean": 0.995,
+          "stdev": 0.01
+        },
+        "events_per_real_event": {
+          "mean": 1.17,
+          "stdev": 0.052
+        },
+        "false_alerts_per_minute": {
+          "mean": 0.175,
+          "stdev": 0.054
+        },
+        "onset_delay_seconds": {
+          "mean": 0.176,
+          "stdev": 0.049
+        }
+      },
+      "ema + 1 s hysteresis": {
+        "precision": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "recall": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "events_per_real_event": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "false_alerts_per_minute": {
+          "mean": 0.0,
+          "stdev": 0.0
+        },
+        "onset_delay_seconds": {
+          "mean": 0.424,
+          "stdev": 0.008
+        }
+      }
+    },
+    "moderate noise": {
+      "raw": {
+        "precision": {
+          "mean": 0.001,
+          "stdev": 0.001
+        },
+        "recall": {
+          "mean": 0.028,
+          "stdev": 0.024
+        },
+        "events_per_real_event": {
+          "mean": 26.13,
+          "stdev": 0.807
+        },
+        "false_alerts_per_minute": {
+          "mean": 26.102,
+          "stdev": 0.819
+        },
+        "onset_delay_seconds": {
+          "mean": 1.04,
+          "stdev": 0.726
+        }
+      },
+      "ema": {
+        "precision": {
+          "mean": 0.001,
+          "stdev": 0.001
+        },
+        "recall": {
+          "mean": 0.028,
+          "stdev": 0.024
+        },
+        "events_per_real_event": {
+          "mean": 22.468,
+          "stdev": 0.843
+        },
+        "false_alerts_per_minute": {
+          "mean": 22.44,
+          "stdev": 0.857
+        },
+        "onset_delay_seconds": {
+          "mean": 1.045,
+          "stdev": 0.729
+        }
+      },
+      "ema + hysteresis (default)": {
+        "precision": {
+          "mean": 0.388,
+          "stdev": 0.022
+        },
+        "recall": {
+          "mean": 0.94,
+          "stdev": 0.025
+        },
+        "events_per_real_event": {
+          "mean": 2.43,
+          "stdev": 0.131
+        },
+        "false_alerts_per_minute": {
+          "mean": 1.49,
+          "stdev": 0.133
+        },
+        "onset_delay_seconds": {
+          "mean": 0.605,
+          "stdev": 0.216
+        }
+      },
+      "ema + 1 s hysteresis": {
+        "precision": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "recall": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "events_per_real_event": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "false_alerts_per_minute": {
+          "mean": 0.0,
+          "stdev": 0.0
+        },
+        "onset_delay_seconds": {
+          "mean": 0.474,
+          "stdev": 0.017
+        }
+      }
+    },
+    "heavy noise": {
+      "raw": {
+        "precision": {
+          "mean": 0.0,
+          "stdev": 0.0
+        },
+        "recall": {
+          "mean": 0.0,
+          "stdev": 0.0
+        },
+        "events_per_real_event": {
+          "mean": 42.032,
+          "stdev": 1.063
+        },
+        "false_alerts_per_minute": {
+          "mean": 42.032,
+          "stdev": 1.063
+        },
+        "onset_delay_seconds": null
+      },
+      "ema": {
+        "precision": {
+          "mean": 0.0,
+          "stdev": 0.0
+        },
+        "recall": {
+          "mean": 0.0,
+          "stdev": 0.0
+        },
+        "events_per_real_event": {
+          "mean": 35.975,
+          "stdev": 1.009
+        },
+        "false_alerts_per_minute": {
+          "mean": 35.975,
+          "stdev": 1.009
+        },
+        "onset_delay_seconds": null
+      },
+      "ema + hysteresis (default)": {
+        "precision": {
+          "mean": 0.082,
+          "stdev": 0.019
+        },
+        "recall": {
+          "mean": 0.45,
+          "stdev": 0.084
+        },
+        "events_per_real_event": {
+          "mean": 5.582,
+          "stdev": 0.275
+        },
+        "false_alerts_per_minute": {
+          "mean": 5.133,
+          "stdev": 0.355
+        },
+        "onset_delay_seconds": {
+          "mean": 1.113,
+          "stdev": 0.406
+        }
+      },
+      "ema + 1 s hysteresis": {
+        "precision": {
+          "mean": 0.974,
+          "stdev": 0.024
+        },
+        "recall": {
+          "mean": 1.0,
+          "stdev": 0.0
+        },
+        "events_per_real_event": {
+          "mean": 1.027,
+          "stdev": 0.026
+        },
+        "false_alerts_per_minute": {
+          "mean": 0.028,
+          "stdev": 0.026
+        },
+        "onset_delay_seconds": {
+          "mean": 0.585,
+          "stdev": 0.039
+        }
+      }
+    },
+    "moderate noise in bursts": {
+      "raw": {
+        "precision": {
+          "mean": 0.052,
+          "stdev": 0.016
+        },
+        "recall": {
+          "mean": 0.4,
+          "stdev": 0.102
+        },
+        "events_per_real_event": {
+          "mean": 7.803,
+          "stdev": 0.498
+        },
+        "false_alerts_per_minute": {
+          "mean": 7.402,
+          "stdev": 0.562
+        },
+        "onset_delay_seconds": {
+          "mean": 0.971,
+          "stdev": 0.283
+        }
+      },
+      "ema": {
+        "precision": {
+          "mean": 0.053,
+          "stdev": 0.016
+        },
+        "recall": {
+          "mean": 0.393,
+          "stdev": 0.1
+        },
+        "events_per_real_event": {
+          "mean": 7.522,
+          "stdev": 0.485
+        },
+        "false_alerts_per_minute": {
+          "mean": 7.13,
+          "stdev": 0.545
+        },
+        "onset_delay_seconds": {
+          "mean": 0.991,
+          "stdev": 0.287
+        }
+      },
+      "ema + hysteresis (default)": {
+        "precision": {
+          "mean": 0.115,
+          "stdev": 0.022
+        },
+        "recall": {
+          "mean": 0.627,
+          "stdev": 0.091
+        },
+        "events_per_real_event": {
+          "mean": 5.51,
+          "stdev": 0.316
+        },
+        "false_alerts_per_minute": {
+          "mean": 4.883,
+          "stdev": 0.381
+        },
+        "onset_delay_seconds": {
+          "mean": 0.987,
+          "stdev": 0.198
+        }
+      },
+      "ema + 1 s hysteresis": {
+        "precision": {
+          "mean": 0.417,
+          "stdev": 0.029
+        },
+        "recall": {
+          "mean": 0.965,
+          "stdev": 0.032
+        },
+        "events_per_real_event": {
+          "mean": 2.322,
+          "stdev": 0.12
+        },
+        "false_alerts_per_minute": {
+          "mean": 1.357,
+          "stdev": 0.139
+        },
+        "onset_delay_seconds": {
+          "mean": 0.595,
+          "stdev": 0.12
+        }
+      }
+    }
+  }
+}

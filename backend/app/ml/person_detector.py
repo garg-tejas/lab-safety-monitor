@@ -5,24 +5,19 @@ Person detector using pretrained YOLOv8-medium. Stateless: tracking is done per 
 source in tracker.py. Downloads the model on first run and only uses COCO class 0 (person).
 """
 
+import logging
+from typing import Any, Dict, List, Optional
+
 import numpy as np
-from typing import List, Dict, Any, Optional
-import os
-import shutil
 
 try:
     from ultralytics import YOLO
 except ImportError:
     YOLO = None
 
-try:
-    import requests
-    from tqdm import tqdm
-except ImportError:
-    requests = None
-    tqdm = None
-
 from ..core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class PersonDetector:
@@ -51,139 +46,17 @@ class PersonDetector:
             return False
 
     def initialize(self) -> None:
-        """
-        Initialize the YOLOv8-medium model.
-        Auto-downloads if not present.
-        """
+        """Load YOLOv8-medium. Ultralytics downloads it to this path on first use."""
         if self._initialized:
             return
-
         if YOLO is None:
-            raise ImportError(
-                "ultralytics is required for PersonDetector. "
-                "Install with: pip install ultralytics"
-            )
-
-        # YOLOv8-medium auto-downloads to ~/.cache/ultralytics
-        # or we can specify a local path
+            raise ImportError("ultralytics is required for PersonDetector")
         model_path = settings.WEIGHTS_DIR / "person_detector" / "yolov8m.pt"
         model_path.parent.mkdir(parents=True, exist_ok=True)
-
-        if model_path.exists():
-            print(f"Loading person detector from: {model_path}")
-            try:
-                self.model = YOLO(str(model_path))
-            except Exception as e:
-                print(
-                    f"Warning: Failed to load local model ({e}), attempting download..."
-                )
-                # Delete corrupted file
-                model_path.unlink(missing_ok=True)
-                # Fall through to download logic below
-        else:
-            # Auto-download from ultralytics hub
-            print("Downloading YOLOv8-medium model for person detection...")
-            max_retries = 1
-            last_error = None
-
-            # First try ultralytics auto-download
-            for attempt in range(max_retries + 1):
-                try:
-                    self.model = YOLO("yolov8m.pt")
-                    break  # Success, exit retry loop
-                except Exception as e:
-                    last_error = e
-                    if attempt < max_retries:
-                        print(f"Ultralytics download attempt {attempt + 1} failed: {e}")
-                        print("Clearing cache and retrying...")
-                        # Try clearing ultralytics cache
-                        cache_dir = os.path.expanduser("~/.cache/ultralytics")
-                        if os.path.exists(cache_dir):
-                            try:
-                                shutil.rmtree(cache_dir)
-                                print("Cache cleared, retrying download...")
-                            except Exception as e2:
-                                print(f"Warning: Could not clear cache: {e2}")
-                        # Also try clearing any partial downloads in weights dir
-                        weights_cache = settings.WEIGHTS_DIR / "person_detector"
-                        if weights_cache.exists():
-                            for file in weights_cache.glob("*.pt"):
-                                try:
-                                    file.unlink()
-                                    print(f"Removed potentially corrupted file: {file}")
-                                except Exception:
-                                    pass
-
-            # If ultralytics download failed, try manual download
-            if self.model is None:
-                print("Ultralytics auto-download failed, attempting manual download...")
-                model_url = "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8m.pt"
-
-                if requests is None:
-                    raise RuntimeError(
-                        f"Failed to download YOLOv8-medium model. "
-                        f"Ultralytics error: {last_error}. "
-                        f"Manual download requires 'requests' package. "
-                        f"Install with: pip install requests tqdm"
-                    ) from last_error
-
-                try:
-                    print(f"Downloading from: {model_url}")
-                    response = requests.get(model_url, stream=True, timeout=30)
-                    response.raise_for_status()
-
-                    total_size = int(response.headers.get("content-length", 0))
-                    model_path.parent.mkdir(parents=True, exist_ok=True)
-
-                    # Download with progress bar if tqdm available
-                    if tqdm is not None:
-                        with (
-                            open(model_path, "wb") as f,
-                            tqdm(
-                                desc="Downloading yolov8m.pt",
-                                total=total_size,
-                                unit="B",
-                                unit_scale=True,
-                                unit_divisor=1024,
-                            ) as bar,
-                        ):
-                            for chunk in response.iter_content(chunk_size=8192):
-                                if chunk:
-                                    f.write(chunk)
-                                    bar.update(len(chunk))
-                    else:
-                        # Simple download without progress bar
-                        with open(model_path, "wb") as f:
-                            for chunk in response.iter_content(chunk_size=8192):
-                                if chunk:
-                                    f.write(chunk)
-
-                    print(f"Model downloaded successfully to: {model_path}")
-                    # Now load the manually downloaded model
-                    self.model = YOLO(str(model_path))
-
-                except Exception as e:
-                    # Clean up partial download
-                    if model_path.exists():
-                        try:
-                            model_path.unlink()
-                        except Exception:
-                            pass
-
-                    raise RuntimeError(
-                        f"Failed to download YOLOv8-medium model. "
-                        f"Ultralytics error: {last_error}. "
-                        f"Manual download error: {e}. "
-                        f"Please check your internet connection and try again. "
-                        f"Or manually download from: {model_url} "
-                        f"and place it at: {model_path}"
-                    ) from e
-
-        # Move to appropriate device
+        self.model = YOLO(str(model_path))
         self.model.to(self.device)
-
         self._initialized = True
-        print(f"PersonDetector initialized on {self.device}")
+        logger.info("Person detector ready on %s", self.device)
 
     def detect(self, frame: np.ndarray) -> List[Dict[str, Any]]:
         """

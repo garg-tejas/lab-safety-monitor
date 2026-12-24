@@ -1,0 +1,43 @@
+{
+  "measured_at": "2026-12-24T09:00:00+00:00",
+  "hardware": {
+    "platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+    "python": "3.11.18",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.80GHz (4 logical cores)",
+    "torch": "2.16.0+cpu",
+    "ultralytics": "8.4.254",
+    "gpu": null
+  },
+  "input": {
+    "file": "demo_h264.mp4",
+    "sha256": "c0bf83bc5a567a92b376f7dfda66a3a8b50c172f9ae675a9c2cbdcbac12b6d26",
+    "resolution": "474x900",
+    "frames": 80,
+    "warmup_frames": 5
+  },
+  "config": {
+    "segmenter": "sam3",
+    "multi_scale": false
+  },
+  "stages": {
+    "person_detection": {
+      "mean_ms": 448.54,
+      "p50_ms": 441.86,
+      "p95_ms": 634.66,
+      "calls": 80
+    },
+    "tracking_association_filter_drawing": {
+      "mean_ms": 1.25,
+      "p50_ms": 0.97,
+      "p95_ms": 3.99,
+      "calls": 80
+    }
+  },
+  "not_measured": {
+    "ppe_detection": "YOLOv11 PPE weights were not found. Check YOLOV11_MODEL_PATH before processing.",
+    "segmentation": "SAM3 could not load (ModelUnavailableError). Check the model runtime, access and weights, or set USE_SAM3=false to associate PPE by box."
+  },
+  "end_to_end_fps": null,
+  "measured_stages_only_fps": 2.22,
+  "mean_persons_per_frame": 1.25
+}
