@@ -1,6 +1,21 @@
-# Offline event evaluation
+# Evaluation
 
-This standard-library evaluator scores saved events, not video or detections. It loads no ML, API, database, or application modules. No real benchmark has been run for this change.
+| Script | What it answers | Input |
+| --- | --- | --- |
+| `event_metrics.py` | How good are the events, against annotations? | Your annotated clips. No annotated cohort exists yet, so there are no accuracy results. |
+| `filter_comparison.py` | What do EMA and hysteresis add over raw frames? | Simulated detector noise. Results: `results/filter_comparison.json` |
+| `benchmark.py` | How fast is each stage? | A real video. Results: `results/benchmark_cpu.json` |
+
+```sh
+python -m eval.filter_comparison --output eval/results/filter_comparison.json
+python -m eval.benchmark clip.mp4 --frames 100 --output eval/results/benchmark_gpu.json
+```
+
+`filter_comparison` needs only `requirements-ci.txt`. `benchmark` needs the full install. It lists stages whose weights are missing under `not_measured` and leaves `end_to_end_fps` empty in that case.
+
+## Offline event evaluation
+
+The standard-library evaluator `event_metrics.py` scores saved events, not video or detections. It loads no ML, API, database, or application modules.
 
 Use a fixed, annotated clip cohort, including clips without violations. Export one event per violation label with `id`, `clip`, `subject`, `label`, `start`, and `end` (seconds from clip start). Split multi-label events into separate label records. Resolve ongoing events at the clip boundary. Map predicted subject/track IDs to annotated subject IDs explicitly; the evaluator does not infer identity correspondences or perform tracking evaluation.
 
