@@ -18,7 +18,7 @@ try:  # optional so mock mode and API tests run without the model runtime
     import torch
 except ImportError:
     torch = None
-from typing import Dict, List, Any
+from typing import Dict, Any
 from ..core.config import settings
 from ..core.model_status import ModelUnavailableError
 
@@ -37,6 +37,9 @@ class SAM3Detector:
     - Better batch processing
     - Improved logging
     """
+
+    # Text prompts find PPE that is present, so a required item that is not found is missing.
+    absence_is_missing = True
 
     def __init__(self, mock_mode: bool = False):
         self.mock_mode = mock_mode
@@ -227,73 +230,6 @@ class SAM3Detector:
             },
             "frame_shape": (h, w),
         }
-
-    def associate_ppe_to_persons(
-        self, persons: List[Dict], ppe_detections: Dict[str, List[Dict]],
-        violation_detections=None, action_violations=None,
-    ) -> List[Dict]:
-        """
-        Associate detected PPE items with persons based on spatial overlap.
-
-        Args:
-            persons: List of person detections
-            ppe_detections: Dict of PPE type -> list of detections
-
-        Returns:
-            List of persons with their associated PPE
-        """
-        required_ppe = set(settings.REQUIRED_PPE)
-
-        for person in persons:
-            person["detected_ppe"] = []
-            person["missing_ppe"] = []
-            person["detection_confidence"] = {}
-            person_box = person["box"]
-
-            for ppe_type, detections in ppe_detections.items():
-                ppe_found = False
-
-                for detection in detections:
-                    ppe_box = detection["box"]
-
-                    # Check if PPE overlaps with person
-                    if self._boxes_overlap(person_box, ppe_box):
-                        person["detected_ppe"].append(ppe_type)
-                        person["detection_confidence"][ppe_type] = float(
-                            detection.get("score", 0.0)
-                        )
-                        ppe_found = True
-                        break
-
-                if not ppe_found and ppe_type in required_ppe:
-                    person["missing_ppe"].append(ppe_type)
-                    person["detection_confidence"].setdefault(ppe_type, 0.0)
-
-            person["is_violation"] = len(person["missing_ppe"]) > 0
-
-        return persons
-
-    def _boxes_overlap(
-        self, box1: List[float], box2: List[float], threshold: float = 0.3
-    ) -> bool:
-        """Check if two boxes overlap with IoU above threshold."""
-        x1 = max(box1[0], box2[0])
-        y1 = max(box1[1], box2[1])
-        x2 = min(box1[2], box2[2])
-        y2 = min(box1[3], box2[3])
-
-        if x2 <= x1 or y2 <= y1:
-            return False
-
-        intersection = (x2 - x1) * (y2 - y1)
-        box2_area = (box2[2] - box2[0]) * (box2[3] - box2[1])
-
-        # Check if PPE is mostly inside person box
-        if box2_area > 0:
-            overlap_ratio = intersection / box2_area
-            return overlap_ratio >= threshold
-
-        return False
 
 
 # Singleton instance
