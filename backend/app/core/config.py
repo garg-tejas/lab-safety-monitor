@@ -1,10 +1,11 @@
 """Application settings with environment variable support."""
 
+import json
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Annotated, Dict, List, Optional
 
-from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode
 
 
 class Settings(BaseSettings):
@@ -16,7 +17,7 @@ class Settings(BaseSettings):
 
     # API Settings
     API_V1_PREFIX: str = "/api/v1"
-    CORS_ORIGINS: List[str] = Field(
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = Field(
         default=["http://localhost:3000", "http://127.0.0.1:3000"]
     )
 
@@ -118,6 +119,16 @@ class Settings(BaseSettings):
     PROCESSED_DIR: Optional[Path] = None
     ENABLE_SNAPSHOT_CAPTURE: bool = True
     YOLOV11_MODEL_PATH: Optional[Path] = None
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def split_origins(cls, value):
+        """Accept both `a,b` and a JSON list, as either is natural in a .env file."""
+        if not isinstance(value, str):
+            return value
+        if value.lstrip().startswith("["):
+            return json.loads(value)
+        return [origin.strip() for origin in value.split(",") if origin.strip()]
 
     @model_validator(mode="after")
     def set_derived_paths(self):
