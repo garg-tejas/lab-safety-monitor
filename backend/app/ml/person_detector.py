@@ -1,10 +1,8 @@
 """
 Person Detector
 
-Person detector using pretrained YOLOv8-medium with native tracking.
-Auto-downloads the model on first run.
-Only detects COCO class 0 (person).
-Supports native YOLOv8 tracking via model.track().
+Person detector using pretrained YOLOv8-medium. Stateless: tracking is done per video
+source in tracker.py. Downloads the model on first run and only uses COCO class 0 (person).
 """
 
 import numpy as np
@@ -29,11 +27,10 @@ from ..core.config import settings
 
 class PersonDetector:
     """
-    Person detector using pretrained YOLOv8-medium with native tracking.
+    Person detector using pretrained YOLOv8-medium.
 
     Uses COCO-pretrained model which detects 80 classes,
     but we only extract class 0 (person).
-    Supports native YOLOv8 tracking for consistent track_ids across frames.
     """
 
     PERSON_CLASS_ID = 0  # COCO class ID for person
@@ -246,87 +243,6 @@ class PersonDetector:
                         "score": conf,
                         "label": "person",
                         "mask": None,  # Will be filled by SAM2
-                    }
-                )
-
-        return persons
-
-    def detect_with_tracking(self, frame: np.ndarray) -> List[Dict[str, Any]]:
-        """
-        Detect persons with YOLOv8 native tracking.
-
-        Args:
-            frame: BGR numpy array from OpenCV
-
-        Returns:
-            List of person detections, each with:
-                - id: Detection index
-                - track_id: Consistent track ID across frames (from YOLOv8)
-                - box: [x1, y1, x2, y2]
-                - score: Confidence score
-                - label: "person"
-        """
-        if not self._initialized:
-            self.initialize()
-
-        if self.model is None:
-            return []
-
-        if frame is None or frame.size == 0:
-            print("Warning: PersonDetector received empty frame")
-            return []
-
-        try:
-            # Use YOLOv8 native tracking
-            results = self.model.track(
-                frame,
-                persist=True,  # Maintain track_ids across frames
-                conf=self.confidence_threshold,
-                classes=[self.PERSON_CLASS_ID],  # Only detect persons
-                verbose=False,
-                save=False,
-            )
-        except Exception as e:
-            print(f"Error in PersonDetector.detect_with_tracking: {e}")
-            import traceback
-
-            traceback.print_exc()
-            return []
-
-        persons = []
-        for result in results:
-            boxes = result.boxes
-            if boxes is None:
-                continue
-
-            # Get track_ids (None if tracking not available)
-            if boxes.id is not None:
-                track_ids = boxes.id.int().cpu().tolist()
-            else:
-                track_ids = [None] * len(boxes)
-
-            for i, (box, track_id) in enumerate(zip(boxes.xyxy, track_ids)):
-                # Extract coordinates and convert to native Python types
-                xyxy = box.cpu().numpy()
-                conf = float(boxes.conf[i].cpu().numpy())
-                cls = int(boxes.cls[i].cpu().numpy())
-
-                # Only include person class (should already be filtered, but double-check)
-                if cls != self.PERSON_CLASS_ID:
-                    continue
-
-                persons.append(
-                    {
-                        "id": i,
-                        "track_id": int(track_id) if track_id is not None else None,
-                        "box": [
-                            float(xyxy[0]),
-                            float(xyxy[1]),
-                            float(xyxy[2]),
-                            float(xyxy[3]),
-                        ],
-                        "score": conf,
-                        "label": "person",
                     }
                 )
 
