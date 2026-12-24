@@ -112,17 +112,36 @@ def test_segmenter_that_cannot_load_makes_the_detector_unavailable(monkeypatch):
     monkeypatch.setattr(hybrid_detector, "get_person_detector", lambda: ready)
     monkeypatch.setattr(hybrid_detector, "get_yolov11_detector", lambda: ready)
     monkeypatch.setattr(settings, "USE_SAM3", True)
+    monkeypatch.setattr(settings, "USE_SAM2", True)
+    monkeypatch.setitem(__import__("sys").modules, "sam2", None)
     monkeypatch.setitem(__import__("sys").modules, "transformers", None)  # import fails
     monkeypatch.setattr(sam3_segmenter, "_sam3_segmenter", None)
     detector = HybridDetector()
-    with pytest.raises(ModelUnavailableError, match="USE_SAM3=false"):
+    with pytest.raises(ModelUnavailableError, match="SAM3 could not load.*SAM2 could not load"):
         detector.initialize()
     assert not detector._initialized
 
     monkeypatch.setattr(settings, "USE_SAM3", False)
+    monkeypatch.setattr(settings, "USE_SAM2", False)
     detector = HybridDetector()
     detector.initialize()
     assert (detector.segmenter_name, detector.segmenter) == ("none", None)
+
+
+def test_sam2_takes_over_when_sam3_cannot_load(monkeypatch):
+    from app.ml import sam2_segmenter
+
+    def gated():
+        raise RuntimeError("gated repository")
+
+    sam2 = SimpleNamespace(initialize=lambda: None)
+    monkeypatch.setattr(settings, "USE_SAM3", True)
+    monkeypatch.setattr(settings, "USE_SAM2", True)
+    monkeypatch.setattr(sam3_segmenter, "get_sam3_segmenter", lambda: SimpleNamespace(initialize=gated))
+    monkeypatch.setattr(sam2_segmenter, "get_sam2_segmenter", lambda: sam2)
+    detector = HybridDetector()
+    assert detector._load_segmenter() is sam2
+    assert detector.segmenter_name == "sam2"  # what /health reports
 
 
 def test_sparse_masks_are_rejected():

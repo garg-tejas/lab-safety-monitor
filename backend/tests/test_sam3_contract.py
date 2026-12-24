@@ -50,3 +50,17 @@ def test_each_box_gets_its_own_mask_in_order(segmenter, monkeypatch):
 
 def test_no_boxes_means_no_model_call():
     assert SAM3Segmenter().segment_boxes(np.zeros((10, 10, 3), np.uint8), []) == []
+
+
+def test_a_local_copy_is_used_without_the_network(segmenter, tmp_path, monkeypatch):
+    segmenter.model.save_pretrained(tmp_path)
+    segmenter.processor.save_pretrained(tmp_path)
+    monkeypatch.setattr(settings, "SAM3_MODEL_PATH", tmp_path)
+    monkeypatch.setattr(settings, "SAM3_MODEL_ID", "does-not/exist")
+    monkeypatch.setattr(settings, "MASK_DENSITY_THRESHOLD", 0.0)
+    local = SAM3Segmenter()
+    local.initialize()
+    frame = np.random.default_rng(0).integers(0, 255, (480, 640, 3), dtype=np.uint8)
+    if local.device == "cpu":
+        for ours, original in zip(local.segment_boxes(frame, BOXES), segmenter.segment_boxes(frame, BOXES)):
+            assert np.array_equal(ours, original)

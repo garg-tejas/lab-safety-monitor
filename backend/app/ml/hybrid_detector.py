@@ -19,16 +19,16 @@ logger = logging.getLogger(__name__)
 class HybridDetector:
     """Runs the models for one frame.
 
-    The segmenter is chosen by configuration (USE_SAM3, else USE_SAM2, else none). If
-    the chosen one cannot load or run, that is an error: it is never replaced by another
-    model or by box-shaped masks.
+    SAM3 masks are used when USE_SAM3 is on, with SAM2 as the fallback when USE_SAM2 is
+    on. `segmenter_name` tells which one is in use. If no enabled segmenter can load,
+    that is an error: box-shaped masks are never made up.
     """
 
     def __init__(self):
         self.person_detector: Optional[PersonDetector] = None
         self.ppe_detector: Optional[YOLOv11Detector] = None
         self.segmenter: Optional[Any] = None
-        self.segmenter_name = "sam3" if settings.USE_SAM3 else "sam2" if settings.USE_SAM2 else "none"
+        self.segmenter_name = "none"
         self._initialized = False
 
     def initialize(self) -> None:
@@ -43,22 +43,30 @@ class HybridDetector:
         logger.info("HybridDetector ready (segmenter: %s)", self.segmenter_name)
 
     def _load_segmenter(self) -> Optional[Any]:
-        if self.segmenter_name == "none":
-            return None
-        if self.segmenter_name == "sam3":
-            from .sam3_segmenter import get_sam3_segmenter as get_segmenter
-        else:
-            from .sam2_segmenter import get_sam2_segmenter as get_segmenter
-        try:
-            segmenter = get_segmenter()
-            segmenter.initialize()
-        except Exception as exc:
-            flag = f"USE_{self.segmenter_name.upper()}"
+        """SAM3, else SAM2, else an error. None only when both are switched off."""
+        failures = []
+        for name, enabled in (("sam3", settings.USE_SAM3), ("sam2", settings.USE_SAM2)):
+            if not enabled:
+                continue
+            try:
+                if name == "sam3":
+                    from .sam3_segmenter import get_sam3_segmenter as get_segmenter
+                else:
+                    from .sam2_segmenter import get_sam2_segmenter as get_segmenter
+                segmenter = get_segmenter()
+                segmenter.initialize()
+            except Exception as exc:
+                logger.warning("%s could not load: %s", name.upper(), exc)
+                failures.append(f"{name.upper()} could not load ({type(exc).__name__})")
+                continue
+            self.segmenter_name = name
+            return segmenter
+        if failures:
             raise ModelUnavailableError(
-                f"{self.segmenter_name.upper()} could not load ({type(exc).__name__}). Check the model runtime, "
-                f"access and weights, or set {flag}=false to associate PPE by box."
-            ) from exc
-        return segmenter
+                f"{'; '.join(failures)}. Check the model runtime, access and weights, "
+                "or set USE_SAM3=false and USE_SAM2=false to associate PPE by box."
+            )
+        return None
 
     def detect(self, frame: np.ndarray) -> Dict[str, Any]:
         if not self._initialized:
