@@ -185,6 +185,25 @@ class DeduplicationManager:
             last_seen_frame=frame_number,
         )
 
+    def reassign(
+        self, old_id: str, known_id: str, video_source: str
+    ) -> Optional[Tuple[str, int, Dict[str, List[str]]]]:
+        """Give a track's active event to the person it was recognised as.
+
+        If that person still had an older active event in this source, it is returned as
+        (event_id, end_frame, final_violations) and has to be closed.
+        """
+        violation = self.active_violations.pop((old_id, video_source), None)
+        if violation is None:
+            return None
+        older = self.active_violations.pop((known_id, video_source), None)
+        violation.person_id = known_id
+        self.active_violations[(known_id, video_source)] = violation
+        if older is None:
+            return None
+        final = {"ppe": sorted(older.missing_ppe), "actions": sorted(older.actions)}
+        return older.event_id, older.last_seen_frame, final
+
     def expire_unseen(
         self,
         video_source: str,

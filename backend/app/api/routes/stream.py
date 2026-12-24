@@ -245,6 +245,8 @@ async def _run_job(job_id: str, video_path: str):
                     persist_result = await persistence.persist_frame_results(result, annotated_frame)
                     total_unique_events += persist_result.get("created_events", 0)
 
+                    for merge in result.get("merged_persons", []):
+                        unique_persons.discard(merge["from"])
                     for person in result.get("persons", []):
                         if person["track_state"] == "confirmed":
                             unique_persons.add(person["person_id"])

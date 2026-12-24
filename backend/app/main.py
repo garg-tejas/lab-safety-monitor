@@ -52,9 +52,11 @@ from .api.routes import (
     ws_router,
 )
 from .core.config import settings
+from .core import database
 from .core.database import init_db
 from .core.security import require_access
 from .ml.pipeline import get_pipeline
+from .services.person_service import PersonService
 
 
 @asynccontextmanager
@@ -71,7 +73,10 @@ async def lifespan(app: FastAPI):
     settings.SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
     try:
-        await asyncio.to_thread(get_pipeline().initialize)
+        pipeline = get_pipeline()
+        async with database.async_session() as session:
+            pipeline.load_known_persons(await PersonService(session).get_all_embeddings())
+        await asyncio.to_thread(pipeline.initialize)
     except RuntimeError as exc:
         # Keep diagnostics/API available while inference is explicitly unavailable.
         logging.getLogger(__name__).error("Detection pipeline unavailable: %s", exc)

@@ -44,7 +44,7 @@ class AvailabilityTests(unittest.TestCase):
     def setUp(self):
         self.settings = SimpleNamespace(
             PPE_PROMPTS=["lab coat"], DETECTION_CONFIDENCE_THRESHOLD=0.5,
-            REQUIRED_PPE=[], USE_MOCK_DETECTOR=False, MULTI_SCALE_ENABLED=False,
+            REQUIRED_PPE=[], USE_MOCK_DETECTOR=False, ENABLE_FACE_RECOGNITION=False, MULTI_SCALE_ENABLED=False,
             DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
         )
         self.fake_torch = module("torch", cuda=SimpleNamespace(is_available=lambda: False), float32="float32")
@@ -89,6 +89,19 @@ class AvailabilityTests(unittest.TestCase):
         self.assertTrue(result["simulated"])
         self.assertEqual(result["inference_mode"], "mock")
         self.assertIsNone(detector.model)
+
+    def test_face_load_failure_never_invents_identity(self):
+        sys.modules["insightface.app"] = module("insightface.app", FaceAnalysis=Mock(side_effect=RuntimeError("missing")))
+        sys.modules["insightface"] = module("insightface")
+        recognizer = load("app.ml.face_recognition", "ml/face_recognition.py").FaceRecognizer()
+        recognizer._mock_detect = Mock()
+        with self.assertRaisesRegex(self.error, "No identities"):
+            recognizer.detect_faces(self.frame)
+        recognizer._mock_detect.assert_not_called()
+
+    def test_explicit_face_mock_is_labeled(self):
+        recognizer = load("app.ml.face_recognition", "ml/face_recognition.py").FaceRecognizer(mock_mode=True)
+        self.assertTrue(recognizer.detect_faces(self.frame)[0]["simulated"])
 
     def test_yolo_missing_weights_and_runtime_error_fail_closed(self):
         detector = load("app.ml.yolov11_detector", "ml/yolov11_detector.py").YOLOv11Detector()
@@ -185,6 +198,13 @@ class AvailabilityTests(unittest.TestCase):
         result = asyncio.run(health())
         self.assertEqual(result["status"], "degraded")
         self.assertEqual(result["inference"], state)
+
+    def test_face_runtime_failure_never_becomes_empty_success(self):
+        recognizer = load("app.ml.face_recognition", "ml/face_recognition.py").FaceRecognizer()
+        recognizer.app = SimpleNamespace(get=Mock(side_effect=RuntimeError("runtime failed")))
+        recognizer._initialized = True
+        with self.assertRaisesRegex(self.error, "inference failed"):
+            recognizer.detect_faces(self.frame)
 
     def test_live_worker_clears_stale_detections_after_model_failure(self):
         sys.modules["app.core.database"] = module("app.core.database", async_session=Mock())

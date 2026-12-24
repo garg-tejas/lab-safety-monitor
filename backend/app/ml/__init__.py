@@ -3,6 +3,8 @@
 from importlib import import_module
 
 _EXPORTS = {
+    "FaceRecognizer": ".face_recognition",
+    "get_face_recognizer": ".face_recognition",
     "SAM3Detector": ".sam3_detector",
     "get_detector": ".sam3_detector",
     "TemporalFilter": ".temporal_filter",

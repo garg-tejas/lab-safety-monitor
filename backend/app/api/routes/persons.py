@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 from ..deps import get_database
+from ...ml.pipeline import get_pipeline
 from ...models.person import Person
 
 
@@ -120,6 +121,17 @@ async def get_top_violators(
         }
         for p in persons
     ]
+
+
+@router.delete("/{person_id}/face", status_code=204)
+async def delete_face(person_id: str, db: AsyncSession = Depends(get_database)):
+    """Erase a person's stored face embedding. Their events stay."""
+    person = await db.get(Person, person_id)
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
+    person.face_embedding = None
+    await db.commit()
+    get_pipeline().forget_face(person_id)
 
 
 @router.patch("/{person_id}", response_model=PersonResponse)

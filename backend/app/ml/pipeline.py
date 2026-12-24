@@ -1,4 +1,4 @@
-"""Detection pipeline: detect -> track -> associate -> filter -> annotate.
+"""Detection pipeline: detect -> track -> identify -> associate -> filter -> annotate.
 
 Models are shared and stateless; everything that depends on previous frames (tracks,
 temporal state, frame count) lives in a per-source `SourceState`. A live feed and a video
@@ -9,7 +9,7 @@ import logging
 import time
 from datetime import datetime
 from threading import Lock
-from typing import Any, Dict, Generator, List, Optional
+from typing import Any, Dict, Generator, Iterable, List, Optional, Tuple
 from uuid import uuid4
 
 import cv2
@@ -33,6 +33,8 @@ class SourceState:
         self.run_id = uuid4().hex[:8]
         self.tracker = PersonTracker(max_age=settings.TRACK_IDLE_FRAMES, min_hits=settings.TRACK_MIN_HITS)
         self.temporal_filter = build_temporal_filter()
+        self.identities: Dict[int, str] = {}  # track -> person, once the face is known
+        self.face_samples: Dict[int, List[np.ndarray]] = {}
         self.frame_count = 0
         self.started = time.monotonic()
 
@@ -48,6 +50,11 @@ def is_sampled(frame_idx: int, video_fps: float, target_fps: float) -> bool:
 class DetectionPipeline:
     def __init__(self):
         self.detector = get_detector()
+        self.identity = None
+        if settings.ENABLE_FACE_RECOGNITION and not getattr(self.detector, "mock_mode", False):
+            from .identity import IdentityResolver
+
+            self.identity = IdentityResolver()
         self.ready = False
         self.last_error: Optional[str] = None
         self.use_confidence_fusion = settings.TEMPORAL_FUSION_STRATEGY != "none"
@@ -59,6 +66,8 @@ class DetectionPipeline:
         try:
             with self._model_lock:
                 self.detector.initialize()
+                if self.identity:
+                    self.identity.initialize()
         except Exception as exc:
             self.ready = False
             self.last_error = str(exc)
@@ -71,8 +80,17 @@ class DetectionPipeline:
             "ready": self.ready,
             "inference_mode": "mock" if getattr(self.detector, "mock_mode", False) else "real",
             "segmenter": getattr(self.detector, "segmenter_name", None),
+            "identity": "insightface" if self.identity else "off",
             "error": self.last_error,
         }
+
+    def load_known_persons(self, persons: Iterable[Tuple[str, bytes]]) -> int:
+        """Restore the face gallery from the database, so people keep their ID after a restart."""
+        return self.identity.load(persons) if self.identity else 0
+
+    def forget_face(self, person_id: str) -> None:
+        if self.identity:
+            self.identity.forget(person_id)
 
     def open_source(self, source: str) -> SourceState:
         """Start `source` from a clean state, discarding any earlier run."""
@@ -94,14 +112,19 @@ class DetectionPipeline:
         try:
             with self._model_lock:
                 detections = self.detector.detect(frame)
+                simulated = bool(detections.get("simulated"))
+                persons = state.tracker.update(detections.get("persons", []))
+                for person in persons:
+                    person["person_id"] = f"person_{state.run_id}_{person['track_id']}"
+                merged = []
+                if self.identity and not simulated:
+                    merged = self.identity.resolve(state, frame, persons)
         except ModelUnavailableError as exc:
             self.ready = False
             self.last_error = str(exc)
             raise
 
-        simulated = bool(detections.get("simulated"))
         absence_is_missing = bool(getattr(self.detector, "absence_is_missing", False))
-        persons = state.tracker.update(detections.get("persons", []))
         associate(
             persons,
             detections.get("ppe_detections", {}),
@@ -112,7 +135,6 @@ class DetectionPipeline:
             absence_is_missing=absence_is_missing,
         )
         for person in persons:
-            person["person_id"] = f"person_{state.run_id}_{person['track_id']}"
             self._filter_person(state, person, binary=absence_is_missing or not self.use_confidence_fusion)
         state.temporal_filter.prune_idle(settings.TRACK_IDLE_FRAMES)
 
@@ -124,6 +146,7 @@ class DetectionPipeline:
             "inference_mode": "mock" if simulated else "real",
             "simulated": simulated,
             "persons": persons,
+            "merged_persons": merged,
             "violations": [
                 {
                     "person_id": p["person_id"],
@@ -144,11 +167,13 @@ class DetectionPipeline:
         actions: Dict[str, float] = {}
         for item in person["action_violations"]:
             actions[item["action"]] = max(actions.get(item["action"], 0.0), item["score"])
+        # Keyed by track: the person ID can change when the face is recognised.
+        track = str(person["track_id"])
         if binary:
-            filtered = state.temporal_filter.update(person["person_id"], person["missing_ppe"], actions)
+            filtered = state.temporal_filter.update(track, person["missing_ppe"], actions)
         else:
             filtered = state.temporal_filter.update_with_confidence(
-                person["person_id"], person["detection_confidence"], actions
+                track, person["detection_confidence"], actions
             )
         # A tentative track may be a detector ghost, so it cannot raise a violation yet.
         stable = filtered["is_violation"] and person["track_state"] == "confirmed"

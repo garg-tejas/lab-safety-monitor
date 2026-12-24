@@ -41,9 +41,16 @@ class PersistenceManager:
         created: List[Dict[str, Any]] = []
         closed = 0
 
+        for merge in result.get("merged_persons", []):
+            older = self.dedup_manager.reassign(merge["from"], merge["to"], source)
+            if older:
+                await self._close(older[0], source, older[1], timestamp, older[2])
+                closed += 1
+            await self.person_service.merge(merge["from"], merge["to"])
+
         for person in persons:
             person_id = person["person_id"]
-            await self.person_service.get_or_create_person(person_id)
+            await self.person_service.get_or_create_person(person_id, person.get("face_embedding"))
             missing_ppe = person.get("stable_missing_ppe", [])
             actions = person.get("stable_actions", [])
             violations = [*missing_ppe, *(f"action:{action}" for action in actions)]
