@@ -1,11 +1,14 @@
-"""Temporal filter: turns noisy per-frame PPE detections into stable violation state.
+"""Temporal filter: turns noisy per-frame detections into stable violation state.
 
-Two inputs feed one state machine per track:
-- binary mode: PPE missing in every frame of the sliding window
-- confidence mode: fused (EMA / mean / max) "no_<ppe>" confidence above a threshold
+Evidence is a set of keys per track: missing PPE items and `action:<name>` entries.
+Two inputs feed one state machine:
+- confidence mode: per-key confidence fused over a sliding window (EMA / mean / max)
+- binary mode: key present in every frame of the window
 
-A violation starts once the window is full enough, and clears only after
-`min_frames_for_clear` consecutive clean frames (hysteresis).
+A key becomes active once its fused confidence clears the threshold *and* at least
+`min_frames_for_violation` frames in the window contain evidence for it, so a single
+false positive cannot open an event. An active violation clears only after
+`min_frames_for_clear` consecutive frames without a stable key (hysteresis).
 """
 
 import logging
@@ -15,6 +18,8 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 logger = logging.getLogger(__name__)
+
+ACTION_PREFIX = "action:"
 
 
 @dataclass
@@ -51,10 +56,12 @@ class TemporalFilter:
         self._last_seen: Dict[str, int] = {}
 
     @staticmethod
-    def _result(is_violation: bool, missing: Iterable[str], duration: int, fused: Optional[dict] = None) -> Dict[str, Any]:
+    def _result(is_violation: bool, keys: Iterable[str], duration: int, fused: Optional[dict] = None) -> Dict[str, Any]:
+        keys = sorted(keys)
         result: Dict[str, Any] = {
             "is_violation": is_violation,
-            "stable_missing_ppe": list(missing),
+            "stable_missing_ppe": [k for k in keys if not k.startswith(ACTION_PREFIX)],
+            "stable_actions": [k[len(ACTION_PREFIX):] for k in keys if k.startswith(ACTION_PREFIX)],
             "violation_duration": duration,
         }
         if fused is not None:
@@ -91,29 +98,47 @@ class TemporalFilter:
             del self.active_violations[person_id]
         return self._result(False, (), 0, fused)
 
-    def update(self, person_id: str, missing_ppe: List[str]) -> Dict[str, Any]:
-        """Binary mode: a PPE item is stable once missing across the whole window."""
+    def update(self, person_id: str, missing_ppe: Iterable[str], actions: Iterable[str] = ()) -> Dict[str, Any]:
+        """Binary mode: a key is stable once present across the whole window."""
         self._touch(person_id)
         history = self.violation_history[person_id]
-        history.append(set(missing_ppe))
+        history.append({*missing_ppe, *(ACTION_PREFIX + a for a in actions)})
         if len(history) < self.min_frames:
             return self._result(False, (), 0)
         return self._transition(person_id, set.intersection(*history))
 
-    def update_with_confidence(self, person_id: str, detection_confidence: Dict[str, float]) -> Dict[str, Any]:
-        """Confidence mode: `no_<ppe>` keys fused over the window; at/above the threshold means missing."""
+    def update_with_confidence(
+        self,
+        person_id: str,
+        detection_confidence: Dict[str, float],
+        action_confidence: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """Confidence mode. Call it for every frame a track is visible, including frames
+        with no detections: an empty frame is evidence of absence, not a missing sample."""
         self._touch(person_id)
+        frame = dict(detection_confidence)
+        frame.update({ACTION_PREFIX + name: conf for name, conf in (action_confidence or {}).items()})
         history = self.confidence_history[person_id]
-        history.append(detection_confidence)
+        history.append(frame)
         if len(history) < self.min_frames:
             return self._result(False, (), 0, {})
 
         fused = self._compute_fused_confidence(list(history))
         self.fused_confidence[person_id] = fused
-        stable_missing = {
-            key[3:] for key, conf in fused.items() if key.startswith("no_") and conf >= self.confidence_threshold
-        }
-        return self._transition(person_id, stable_missing, fused)
+        active = self.active_violations.get(person_id)
+        stable = set()
+        for key, conf in fused.items():
+            if key.startswith("no_"):
+                name = key[3:]
+            elif key.startswith(ACTION_PREFIX):
+                name = key
+            else:
+                continue
+            support = sum(1 for sample in history if sample.get(key, 0.0) > 0)
+            already_active = active is not None and name in active.missing_ppe
+            if conf >= self.confidence_threshold and (already_active or support >= self.min_frames):
+                stable.add(name)
+        return self._transition(person_id, stable, fused)
 
     def _compute_fused_confidence(self, history: List[Dict[str, float]]) -> Dict[str, float]:
         keys: Set[str] = set().union(*history) if history else set()
@@ -168,20 +193,15 @@ class TemporalFilter:
         self._tick = 0
 
 
-_filter: Optional[TemporalFilter] = None
+def build_temporal_filter() -> TemporalFilter:
+    """A new filter configured from settings. Each video source owns one."""
+    from ..core.config import settings
 
-
-def get_temporal_filter() -> TemporalFilter:
-    global _filter
-    if _filter is None:
-        from ..core.config import settings
-
-        _filter = TemporalFilter(
-            buffer_size=settings.TEMPORAL_BUFFER_SIZE,
-            min_frames_for_violation=settings.TEMPORAL_VIOLATION_MIN_FRAMES,
-            min_frames_for_clear=settings.TEMPORAL_VIOLATION_MIN_FRAMES_CLEAR,
-            fusion_strategy=settings.TEMPORAL_FUSION_STRATEGY,
-            ema_alpha=settings.TEMPORAL_EMA_ALPHA,
-            confidence_threshold=settings.TEMPORAL_CONFIDENCE_THRESHOLD,
-        )
-    return _filter
+    return TemporalFilter(
+        buffer_size=settings.TEMPORAL_BUFFER_SIZE,
+        min_frames_for_violation=settings.TEMPORAL_VIOLATION_MIN_FRAMES,
+        min_frames_for_clear=settings.TEMPORAL_VIOLATION_MIN_FRAMES_CLEAR,
+        fusion_strategy=settings.TEMPORAL_FUSION_STRATEGY,
+        ema_alpha=settings.TEMPORAL_EMA_ALPHA,
+        confidence_threshold=settings.TEMPORAL_CONFIDENCE_THRESHOLD,
+    )

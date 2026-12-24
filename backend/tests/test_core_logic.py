@@ -52,10 +52,33 @@ class TestTemporalFilterConfidence:
 
     def test_ema_weights_recent_frames(self):
         flt = TemporalFilter(fusion_strategy="ema", ema_alpha=0.7, confidence_threshold=0.4)
-        self.step(flt, {"no_mask": 0.0})
+        self.step(flt, {"no_mask": 0.5})
         out = self.step(flt, {"no_mask": 1.0})
-        assert out["fused_confidence"]["no_mask"] == pytest.approx(0.7)
+        assert out["fused_confidence"]["no_mask"] == pytest.approx(0.7 * 1.0 + 0.3 * 0.5)
         assert out["stable_missing_ppe"] == ["mask"]
+
+    def test_single_false_positive_never_opens_a_violation(self):
+        flt = TemporalFilter()
+        states = [self.step(flt, {"no_mask": 0.99} if i == 5 else {})["is_violation"] for i in range(12)]
+        assert not any(states)
+
+    def test_empty_frame_inside_a_violation_is_held(self):
+        flt = TemporalFilter()
+        states = [self.step(flt, {} if i == 5 else {"no_mask": 0.8})["is_violation"] for i in range(12)]
+        assert states == [False] + [True] * 11
+
+    def test_violation_clears_after_configured_clean_frames(self):
+        flt = TemporalFilter(min_frames_for_clear=3)
+        for _ in range(3):
+            self.step(flt, {"no_mask": 0.8})
+        assert [self.step(flt, {})["is_violation"] for _ in range(3)] == [True, True, False]
+
+    def test_actions_are_filtered_like_ppe(self):
+        flt = TemporalFilter()
+        flicker = [flt.update_with_confidence("a", {}, {"drinking": 0.31} if i % 2 else {}) for i in range(10)]
+        assert not any(out["is_violation"] for out in flicker)
+        out = [flt.update_with_confidence("b", {}, {"drinking": 0.8}) for _ in range(2)][-1]
+        assert out["stable_actions"] == ["drinking"] and out["stable_missing_ppe"] == []
 
     def test_threshold_gates_violation(self):
         flt = TemporalFilter(fusion_strategy="mean", confidence_threshold=0.6)
