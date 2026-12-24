@@ -116,6 +116,12 @@ class ApiClient {
     return response.json();
   }
 
+  /** Whether a backend answers. /health needs no key, so a missing key is not mistaken for "offline". */
+  async isReachable(): Promise<boolean> {
+    const response = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(3000) });
+    return response.ok;
+  }
+
   // Stats endpoints
   async getSummaryStats(): Promise<SummaryStats> {
     return this.fetch<SummaryStats>('/api/stats/summary');

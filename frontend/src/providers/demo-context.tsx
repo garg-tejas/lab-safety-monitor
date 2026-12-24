@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import { api } from "@/lib/api";
 import { getStorageItem, setStorageItem } from "@/lib/storage";
 
 interface DemoModeContextType {
@@ -23,12 +24,7 @@ export function DemoModeProvider({ children }: { children: ReactNode }) {
     // Check backend availability
     const checkBackendStatus = useCallback(async (): Promise<boolean> => {
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-            const response = await fetch(`${apiUrl}/api/stats/summary`, {
-                method: "GET",
-                signal: AbortSignal.timeout(3000), // 3 second timeout
-            });
-            const available = response.ok;
+            const available = await api.isReachable();
             setIsBackendAvailable(available);
             return available;
         } catch {
