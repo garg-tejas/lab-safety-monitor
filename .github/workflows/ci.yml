@@ -17,6 +17,21 @@ jobs:
       - run: .venv/bin/ruff check app eval tests
       - run: .venv/bin/pytest -q
 
+  # The gated SAM3 weights are not available here, so this runs our code against the real
+  # Transformers classes with a tiny untrained model.
+  model-contract:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv && uv pip install -r requirements-ci.txt
+      - run: uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - run: uv pip install "transformers>=5"
+      - run: .venv/bin/pytest -q tests/test_sam3_contract.py
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

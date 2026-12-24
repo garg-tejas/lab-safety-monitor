@@ -71,27 +71,26 @@ class SAM3Segmenter:
             images=Image.fromarray(frame[:, :, ::-1].copy()), device=self.device, return_tensors="pt"
         )
         session = self.processor.init_video_session(inference_device=self.device, dtype=self.dtype)
-        for index, box in enumerate(boxes):
-            self.processor.add_inputs_to_inference_session(
-                inference_session=session,
-                frame_idx=0,
-                obj_ids=index + 1,
-                input_boxes=[[[float(v) for v in box]]],
-                original_size=inputs.original_sizes[0],
-            )
+        # One call for all boxes: a second call would replace the first one's pending objects.
+        self.processor.add_inputs_to_inference_session(
+            inference_session=session,
+            frame_idx=0,
+            obj_ids=list(range(1, len(boxes) + 1)),
+            input_boxes=[[[float(v) for v in box] for box in boxes]],
+            original_size=inputs.original_sizes[0],
+        )
         with torch.inference_mode():
             outputs = self.model(
                 inference_session=session,
                 frame=inputs.pixel_values[0].to(self.device, dtype=self.dtype),
+                run_mem_encoder=False,  # memory is only useful for later frames
             )
         masks = self.processor.post_process_masks(
             [outputs.pred_masks], original_sizes=inputs.original_sizes, binarize=True
         )[0]
-        by_object = {int(object_id): masks[i] for i, object_id in enumerate(session.obj_ids)}
 
         results = []
-        for index, box in enumerate(boxes):
-            mask = by_object[index + 1]
+        for mask, box in zip(masks, boxes, strict=True):  # objects keep the order they were added in
             mask = mask[0] if mask.ndim == 3 else mask
             results.append(mask_or_none(mask.cpu().numpy(), box, settings.MASK_DENSITY_THRESHOLD))
         return results
