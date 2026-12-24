@@ -10,10 +10,14 @@ Improvements:
 - Improved error handling
 """
 
-import torch
-import numpy as np
 import logging
-from PIL import Image
+
+import numpy as np
+
+try:  # optional so mock mode and API tests run without the model runtime
+    import torch
+except ImportError:
+    torch = None
 from typing import Dict, List, Any
 from ..core.config import settings
 from ..core.model_status import ModelUnavailableError
@@ -38,8 +42,8 @@ class SAM3Detector:
         self.mock_mode = mock_mode
         self.model = None
         self.processor = None
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
+        self.device = "cuda" if torch and torch.cuda.is_available() else "cpu"
+        self.dtype = None if torch is None else torch.bfloat16 if self.device == "cuda" else torch.float32
         self.ppe_prompts = settings.PPE_PROMPTS
         self.confidence_threshold = settings.DETECTION_CONFIDENCE_THRESHOLD
         self._initialized = False
@@ -94,6 +98,8 @@ class SAM3Detector:
             self.initialize()
         if not self._model_available or self.model is None:
             raise ModelUnavailableError(self.last_error or "SAM3 model is unavailable; no detections were produced.")
+
+        from PIL import Image
 
         # Convert BGR to RGB PIL Image
         if isinstance(frame, np.ndarray):

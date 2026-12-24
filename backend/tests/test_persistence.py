@@ -3,7 +3,9 @@ from datetime import datetime
 import pytest
 from sqlalchemy import select
 
+from app.api.routes.events import EventResponse
 from app.core.config import settings
+from app.core.database import repair_missing_ppe
 from app.models.event import ComplianceEvent
 from app.services import persistence
 from app.services.deduplication import DeduplicationManager
@@ -82,4 +84,17 @@ async def test_mock_results_are_never_persisted(manager, session):
 async def test_finalize_closes_open_events(manager, session):
     await manager.persist_frame_results(frame(1, [person(["mask"])]), None)
     assert await manager.finalize_video_processing("v") == 1
-    assert (await events(session))[0].is_ongoing is False
+    [event] = await events(session)
+    assert event.is_ongoing is False
+    assert event.missing_ppe == ["mask"]
+    EventResponse.model_validate(event)  # what GET /api/events serialises
+
+
+async def test_events_corrupted_by_older_versions_are_repaired(manager, session):
+    await manager.persist_frame_results(frame(1, [person(["mask"])]), None)
+    [event] = await events(session)
+    event.missing_ppe = {"ppe": ["mask"], "actions": []}
+    await session.commit()
+    assert await repair_missing_ppe(await session.connection()) == 1
+    await session.refresh(event)
+    assert event.missing_ppe == ["mask"]

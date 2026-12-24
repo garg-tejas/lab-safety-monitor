@@ -219,12 +219,12 @@ class PersistenceManager:
         """
         events_to_close = self.dedup_manager.finalize_video(video_source)
 
-        for event_id, last_frame, final_ppe in events_to_close:
+        for event_id, last_frame, final in events_to_close:
             await self.event_service.close_event(
                 event_id=event_id,
                 end_frame=last_frame,
                 end_timestamp=datetime.now(),
-                final_missing_ppe=final_ppe,
+                final_missing_ppe=final["ppe"],
             )
 
         await self.session.commit()

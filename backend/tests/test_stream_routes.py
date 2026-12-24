@@ -4,15 +4,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.api.routes import stream
 from app.core.config import settings
-from tests.conftest import stub_pipeline_module
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    stub_pipeline_module()
-    from app.api.routes import stream
-
     monkeypatch.setattr(settings, "VIDEOS_DIR", tmp_path / "videos")
     monkeypatch.setattr(settings, "PROCESSED_DIR", tmp_path / "processed")
     monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 1)
@@ -65,8 +62,6 @@ def test_processed_list_is_not_shadowed_by_job_route(client):
 
 
 def test_job_registry_evicts_oldest_finished_jobs(client, monkeypatch):
-    from app.api.routes import stream
-
     monkeypatch.setattr(settings, "MAX_RETAINED_JOBS", 3)
     ids = []
     for i in range(5):

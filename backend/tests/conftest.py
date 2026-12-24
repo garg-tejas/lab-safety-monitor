@@ -1,7 +1,3 @@
-import sys
-from types import ModuleType
-from unittest.mock import Mock
-
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -17,11 +13,3 @@ async def session():
     async with async_sessionmaker(engine, expire_on_commit=False)() as s:
         yield s
     await engine.dispose()
-
-
-def stub_pipeline_module():
-    """Route tests never load models: replace app.ml.pipeline with a stub."""
-    module = ModuleType("app.ml.pipeline")
-    module.get_pipeline = Mock()
-    sys.modules["app.ml.pipeline"] = module
-    return module
