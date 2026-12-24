@@ -1,5 +1,6 @@
 from typing import List, Optional
 from datetime import datetime
+from uuid import uuid4
 
 import cv2
 from sqlalchemy import select
@@ -28,9 +29,13 @@ class EventService:
         snapshot_path: Optional[str] = None,
         start_frame: Optional[int] = None,
         action_violations: Optional[List[str]] = None,
+        event_id: Optional[str] = None,
+        start_seconds: Optional[float] = None,
     ) -> ComplianceEvent:
         """Create and persist a compliance event."""
         event = ComplianceEvent(
+            id=event_id or str(uuid4()),
+            start_seconds=start_seconds,
             person_id=person_id,
             track_id=track_id,
             timestamp=timestamp,
@@ -47,7 +52,7 @@ class EventService:
             duration_frames=1,
         )
         self.session.add(event)
-        await self.session.flush()  # assigns event.id, which dedup and broadcasts need
+        await self.session.flush()
         return event
 
     async def close_event(
@@ -56,6 +61,8 @@ class EventService:
         end_frame: int,
         end_timestamp: datetime,
         final_missing_ppe: Optional[List[str]] = None,
+        final_actions: Optional[List[str]] = None,
+        end_seconds: Optional[float] = None,
     ) -> Optional[ComplianceEvent]:
         """
         Close an ongoing event when the violation ends.
@@ -76,6 +83,9 @@ class EventService:
             # Update missing_ppe with the full accumulated set if provided
             if final_missing_ppe:
                 event.missing_ppe = final_missing_ppe
+            if final_actions:
+                event.action_violations = final_actions
+            event.end_seconds = end_seconds
 
             if event.start_frame is not None:
                 event.duration_frames = end_frame - event.start_frame + 1

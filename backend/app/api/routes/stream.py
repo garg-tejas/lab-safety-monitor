@@ -5,12 +5,13 @@ Includes annotated video generation for frontend display.
 
 import asyncio
 import logging
+import shutil
+import subprocess
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import cv2
-import numpy as np
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -24,29 +25,12 @@ from pydantic import BaseModel
 from ...core.config import settings
 from ...core.database import async_session
 from ...ml.pipeline import get_pipeline
+from ...ml.stream_processor import generate_live_stream, live_session
 from ...core.model_status import ModelUnavailableError
 from ...core.paths import resolve_video, safe_video_name
 from ...services.persistence import PersistenceManager
 
 logger = logging.getLogger(__name__)
-
-
-def convert_numpy_types(obj):
-    """Recursively convert numpy types to Python native types for JSON serialization."""
-    if isinstance(obj, dict):
-        return {k: convert_numpy_types(v) for k, v in obj.items()}
-    elif isinstance(obj, list):
-        return [convert_numpy_types(item) for item in obj]
-    elif isinstance(obj, np.integer):
-        return int(obj)
-    elif isinstance(obj, np.floating):
-        return float(obj)
-    elif isinstance(obj, np.ndarray):
-        return obj.tolist()
-    elif isinstance(obj, np.bool_):
-        return bool(obj)
-    else:
-        return obj
 
 
 class ProcessVideoRequest(BaseModel):
@@ -62,7 +46,7 @@ class VideoProcessingManager:
     def __init__(self):
         self.jobs: Dict[str, Dict[str, Any]] = {}
 
-    def create_job(self, video_path: str, filename: str) -> str:
+    def create_job(self, filename: str) -> str:
         """Create a new processing job, evicting the oldest finished jobs beyond the cap."""
         finished = [j for j, v in self.jobs.items() if v["status"] in ("completed", "failed")]
         for old in finished[: max(0, len(self.jobs) - settings.MAX_RETAINED_JOBS + 1)]:
@@ -70,7 +54,7 @@ class VideoProcessingManager:
         job_id = str(uuid.uuid4())
         self.jobs[job_id] = {
             "id": job_id,
-            "video_path": str(video_path),
+            "video_path": str(filename),
             "filename": str(filename),
             "status": "pending",
             "progress": 0,
@@ -80,30 +64,27 @@ class VideoProcessingManager:
             "persons_count": 0,
             "unique_events": 0,  # Deduplicated event count
             "error": None,
-            "output_video": None,  # Path to annotated video
+            "output_video": None,  # File name in PROCESSED_DIR
         }
         return job_id
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
-        """Get job status."""
-        job = self.jobs.get(job_id)
-        if job:
-            return convert_numpy_types(job)
-        return None
+        return self.jobs.get(job_id)
 
     def update_job(self, job_id: str, **kwargs):
-        """Update job status."""
         if job_id in self.jobs:
-            # Convert numpy types to native Python types
-            converted_kwargs = convert_numpy_types(kwargs)
-            self.jobs[job_id].update(converted_kwargs)
+            self.jobs[job_id].update(kwargs)
 
     def list_jobs(self) -> List[Dict[str, Any]]:
-        """List all jobs."""
-        return [convert_numpy_types(job) for job in self.jobs.values()]
+        return list(self.jobs.values())
 
 
 processing_manager = VideoProcessingManager()
+
+
+def _output_path(job: Dict[str, Any]) -> Optional[Path]:
+    path = settings.PROCESSED_DIR / job["output_video"] if job.get("output_video") else None
+    return path if path and path.exists() else None
 
 
 @router.post("/upload")
@@ -115,6 +96,9 @@ async def upload_video(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=str(exc))
 
     settings.VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    # Never replace an earlier upload: a job may be reading it and events refer to it by name.
+    if (settings.VIDEOS_DIR / name).exists():
+        name = f"{Path(name).stem}_{uuid.uuid4().hex[:8]}{Path(name).suffix}"
     video_path = settings.VIDEOS_DIR / name
     limit = settings.MAX_UPLOAD_MB * 1024 * 1024
     written = 0
@@ -135,7 +119,6 @@ async def upload_video(file: UploadFile = File(...)):
         {
             "message": "Video uploaded successfully",
             "filename": name,
-            "path": str(video_path),
         }
     )
 
@@ -158,7 +141,7 @@ async def start_video_processing(
         raise HTTPException(status_code=404, detail=f"Video not found: {request.video_path}")
 
     # Create processing job
-    job_id = processing_manager.create_job(str(path), path.name)
+    job_id = processing_manager.create_job(path.name)
 
     # Start background processing
     background_tasks.add_task(process_video_task, job_id, str(path))
@@ -166,15 +149,29 @@ async def start_video_processing(
     return {
         "message": "Processing started",
         "job_id": job_id,
-        "video_path": str(path),
+        "video_path": path.name,
     }
 
 
 _job_lock = asyncio.Lock()
 
 
+def _transcode_for_browsers(path: Path) -> None:
+    """OpenCV writes MPEG-4 Part 2, which browsers do not play. Convert to H.264 if ffmpeg is installed."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or not path.exists():
+        return
+    converted = path.with_suffix(".h264.mp4")
+    command = [ffmpeg, "-v", "error", "-y", "-i", str(path), "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+    command += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(converted)]
+    if subprocess.run(command, check=False).returncode == 0:
+        converted.replace(path)
+    else:
+        converted.unlink(missing_ok=True)
+
+
 async def process_video_task(job_id: str, video_path: str):
-    """Run jobs one at a time: the shared pipeline holds per-video temporal state."""
+    """Run jobs one at a time so they do not compete for the GPU."""
     async with _job_lock:
         await _run_job(job_id, video_path)
 
@@ -185,7 +182,7 @@ async def _run_job(job_id: str, video_path: str):
 
     pipeline = get_pipeline()
     try:
-        pipeline.initialize()
+        await asyncio.to_thread(pipeline.initialize)
     except ModelUnavailableError as exc:
         processing_manager.update_job(job_id, status="failed", error=str(exc))
         return
@@ -195,7 +192,7 @@ async def _run_job(job_id: str, video_path: str):
 
     if not cap.isOpened():
         processing_manager.update_job(
-            job_id, status="failed", error=f"Could not open video: {video_path}"
+            job_id, status="failed", error="Could not open the video file"
         )
         return
 
@@ -203,7 +200,7 @@ async def _run_job(job_id: str, video_path: str):
     video_fps = cap.get(cv2.CAP_PROP_FPS)
     frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    frame_skip = max(1, int(video_fps / settings.FRAME_SAMPLE_RATE))
+    source = Path(video_path).name
 
     processing_manager.update_job(job_id, total_frames=total_frames)
 
@@ -217,9 +214,8 @@ async def _run_job(job_id: str, video_path: str):
     output_filename = f"{input_filename}_annotated_{job_id[:8]}.mp4"
     output_path = output_dir / output_filename
 
-    # Use mp4v codec for compatibility
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    output_fps = min(settings.FRAME_SAMPLE_RATE, video_fps)
+    output_fps = min(settings.FRAME_SAMPLE_RATE, video_fps) if video_fps > 0 else settings.FRAME_SAMPLE_RATE
     video_writer = cv2.VideoWriter(
         str(output_path), fourcc, output_fps, (frame_width, frame_height)
     )
@@ -228,7 +224,7 @@ async def _run_job(job_id: str, video_path: str):
     total_unique_events = 0
     unique_persons = set()
 
-    frames = pipeline.process_video(video_path)
+    frames = pipeline.process_video(video_path, source=source)
     done = object()
     failure: Optional[str] = None
     try:
@@ -241,7 +237,6 @@ async def _run_job(job_id: str, video_path: str):
                     if result is done:
                         break
                     processed_count += 1
-                    result["video_source"] = video_path
 
                     annotated_frame = result.get("annotated_frame")
                     if annotated_frame is not None and video_writer.isOpened():
@@ -251,10 +246,10 @@ async def _run_job(job_id: str, video_path: str):
                     total_unique_events += persist_result.get("created_events", 0)
 
                     for person in result.get("persons", []):
-                        if person.get("person_id"):
+                        if person["track_state"] == "confirmed":
                             unique_persons.add(person["person_id"])
 
-                    progress = int((processed_count * frame_skip / total_frames) * 100) if total_frames else 0
+                    progress = int((result["video_frame_idx"] / total_frames) * 100) if total_frames else 0
                     processing_manager.update_job(
                         job_id,
                         processed_frames=processed_count,
@@ -266,7 +261,7 @@ async def _run_job(job_id: str, video_path: str):
             finally:
                 # Close whatever is still open, whether the job finished or failed.
                 if pipeline.status()["inference_mode"] != "mock":
-                    await persistence.finalize_video_processing(video_path)
+                    await persistence.finalize_video_processing(source)
     except ModelUnavailableError as exc:
         failure = str(exc)
     except Exception as exc:
@@ -279,13 +274,14 @@ async def _run_job(job_id: str, video_path: str):
     if failure:
         processing_manager.update_job(job_id, status="failed", error=failure)
         return
+    await asyncio.to_thread(_transcode_for_browsers, output_path)
     processing_manager.update_job(
         job_id,
         status="completed",
         progress=100,
         violations_count=total_unique_events,
         unique_events=total_unique_events,
-        output_video=str(output_path) if output_path.exists() else None,
+        output_video=output_path.name if output_path.exists() else None,
     )
 
 
@@ -315,7 +311,6 @@ async def list_uploaded_videos():
             videos.append(
                 {
                     "filename": path.name,
-                    "path": str(path),
                     "size_mb": round(path.stat().st_size / (1024 * 1024), 2),
                 }
             )
@@ -361,7 +356,6 @@ async def list_processed_videos():
         videos.append(
             {
                 "filename": path.name,
-                "path": str(path),
                 "size_mb": round(path.stat().st_size / (1024 * 1024), 2),
             }
         )
@@ -385,15 +379,15 @@ async def get_processed_video(job_id: str):
             status_code=400, detail=f"Job not completed. Status: {job['status']}"
         )
 
-    output_video = job.get("output_video")
-    if not output_video or not Path(output_video).exists():
+    output_video = _output_path(job)
+    if output_video is None:
         raise HTTPException(
             status_code=404,
             detail="Processed video not found. It may have been deleted.",
         )
 
     return FileResponse(
-        output_video, media_type="video/mp4", filename=Path(output_video).name
+        output_video, media_type="video/mp4", filename=output_video.name
     )
 
 
@@ -413,13 +407,13 @@ async def stream_processed_video(job_id: str):
             status_code=400, detail=f"Job not completed. Status: {job['status']}"
         )
 
-    output_video = job.get("output_video")
-    if not output_video or not Path(output_video).exists():
+    output_video = _output_path(job)
+    if output_video is None:
         raise HTTPException(status_code=404, detail="Processed video not found.")
 
     async def generate_frames():
         """Generate MJPEG frames from the processed video."""
-        cap = cv2.VideoCapture(output_video)
+        cap = cv2.VideoCapture(str(output_video))
         try:
             while cap.isOpened():
                 ret, frame = cap.read()
@@ -452,151 +446,37 @@ async def delete_processed_video(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    output_video = job.get("output_video")
-    if output_video and Path(output_video).exists():
-        Path(output_video).unlink()
+    output_video = _output_path(job)
+    if output_video:
+        output_video.unlink()
         processing_manager.update_job(job_id, output_video=None)
         return {"message": f"Deleted processed video for job {job_id}"}
 
     return {"message": "No processed video to delete"}
 
 
-@router.get("/debug/{job_id}")
-async def get_debug_info(job_id: str):
-    """
-    Get debug information for a processing job.
-
-    Returns model status, configuration, and detection statistics.
-    """
-    job = processing_manager.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-
-    pipeline = get_pipeline()
-
-    # Get detector info
-    detector = pipeline.detector
-    detector_info = {
-        **pipeline.status(),
-        "type": type(detector).__name__,
-        "initialized": detector._initialized
-        if hasattr(detector, "_initialized")
-        else False,
-    }
-
-    # Get YOLOv11 detector info if available
-    yolov11_info = {}
-    if hasattr(detector, "ppe_detector"):
-        ppe_detector = detector.ppe_detector
-        if ppe_detector:
-            yolov11_info = {
-                "model_type": ppe_detector.model_type,
-                "model_loaded": ppe_detector.model is not None,
-                "device": ppe_detector.device,
-                "confidence_threshold": ppe_detector.confidence_threshold,
-                "violation_threshold": getattr(
-                    ppe_detector, "violation_threshold", None
-                ),
-                "model_path": str(settings.YOLOV11_MODEL_PATH)
-                if settings.YOLOV11_MODEL_PATH
-                else None,
-            }
-
-    # Get configuration
-    config_info = {
-        "detection_confidence_threshold": settings.DETECTION_CONFIDENCE_THRESHOLD,
-        "violation_confidence_threshold": getattr(
-            settings, "VIOLATION_CONFIDENCE_THRESHOLD", 0.3
-        ),
-        "containment_threshold": getattr(settings, "MASK_CONTAINMENT_THRESHOLD", 0.3),
-        "temporal_min_frames": getattr(settings, "TEMPORAL_VIOLATION_MIN_FRAMES", 2),
-        "required_ppe": settings.REQUIRED_PPE,
-    }
-
-    # Get job statistics
-    job_stats = {
-        "status": job.get("status"),
-        "progress": job.get("progress", 0),
-        "processed_frames": job.get("processed_frames", 0),
-        "total_frames": job.get("total_frames", 0),
-        "violations_count": job.get("violations_count", 0),
-        "persons_count": job.get("persons_count", 0),
-    }
-
-    return {
-        "job_id": job_id,
-        "job_stats": job_stats,
-        "detector_info": detector_info,
-        "yolov11_info": yolov11_info,
-        "config": config_info,
-        "pipeline_stats": pipeline.get_stats(),
-    }
-
-
 @router.get("/live/feed")
 async def live_webcam_feed():
+    """MJPEG stream of the server's camera (index 0) with the latest detections drawn on it.
+
+    All viewers share one camera and one inference worker.
     """
-    MJPEG stream from webcam with real-time detection annotations.
-
-    This endpoint provides a live video feed from the default webcam (index 0)
-    with real-time PPE detection and violation overlays. The stream uses MJPEG
-    format for browser compatibility.
-
-    Performance optimizations:
-    - Async processing: Decouples frame capture from ML processing
-    - Configurable FPS: Display at high FPS, process at low FPS
-    - Result caching: Shows cached detections on skipped frames
-    - Smart frame dropping: Prevents queue buildup
-
-    Returns:
-        StreamingResponse with MJPEG video stream
-    """
-    from ...ml.stream_processor import generate_live_stream
-
-    # Initialize pipeline
     pipeline = get_pipeline()
     try:
-        pipeline.initialize()
+        await asyncio.to_thread(pipeline.initialize)
     except ModelUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # Open webcam
-    cap = cv2.VideoCapture(0)
-
-    if not cap.isOpened():
-        # Send error frame
-        async def error_frame_generator():
-            error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-            cv2.putText(
-                error_frame,
-                "Webcam not available",
-                (50, 240),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1,
-                (0, 0, 255),
-                2,
-            )
-            _, buffer = cv2.imencode(".jpg", error_frame)
-            yield (
-                b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n" + buffer.tobytes() + b"\r\n"
-            )
-
-        return StreamingResponse(
-            error_frame_generator(),
-            media_type="multipart/x-mixed-replace; boundary=frame",
-        )
-
-    # Use async stream processor with configured settings
-    stream_gen = generate_live_stream(
-        cap=cap,
-        pipeline=pipeline,
-        display_fps=settings.LIVE_STREAM_DISPLAY_FPS,
-        process_fps=settings.LIVE_STREAM_PROCESS_FPS,
-        queue_size=settings.LIVE_STREAM_QUEUE_SIZE,
-        interpolate=settings.LIVE_STREAM_INTERPOLATE,
+    opened = await asyncio.to_thread(
+        live_session.acquire,
+        pipeline,
+        asyncio.get_running_loop(),
+        settings.LIVE_STREAM_PROCESS_FPS,
+        settings.LIVE_STREAM_QUEUE_SIZE,
     )
-
+    if not opened:
+        raise HTTPException(status_code=503, detail="Webcam not available")
     return StreamingResponse(
-        stream_gen, media_type="multipart/x-mixed-replace; boundary=frame"
+        generate_live_stream(live_session, pipeline, settings.LIVE_STREAM_DISPLAY_FPS),
+        media_type="multipart/x-mixed-replace; boundary=frame",
     )

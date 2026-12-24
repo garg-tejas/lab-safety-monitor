@@ -1,270 +1,212 @@
-"""
-Async Stream Processor for Live Video Feeds
+"""Live feed: one camera and one inference worker, shared by all viewers.
 
-Decouples frame capture from ML processing to enable smooth streaming
-at high FPS while processing at a lower rate.
+Three rates are decoupled. A capture thread keeps only the newest frame, a worker runs
+the pipeline at `process_fps`, and each viewer gets the newest frame with the latest
+result drawn on it at `display_fps`.
 """
 
 import asyncio
+import logging
+import time
+from queue import Empty, Full, Queue
+from threading import Lock, Thread
+from typing import Any, Callable, Dict, Optional, Tuple
+
 import cv2
 import numpy as np
-import logging
-from typing import Dict, Any, Optional
-from datetime import datetime
-from queue import Queue, Empty
-from threading import Thread, Lock
 
 from ..core.database import async_session
 from ..services.persistence import PersistenceManager
 
 logger = logging.getLogger(__name__)
 
+LIVE_SOURCE = "webcam"
+
 
 class StreamProcessor:
-    """
-    Asynchronous stream processor for live video feeds.
-    
-    Separates frame capture (high FPS) from ML processing (low FPS)
-    by using a processing queue and result caching.
-    """
-    
+    """Runs the pipeline on submitted frames in a worker thread, dropping the oldest under load."""
+
     def __init__(
         self,
         pipeline,
-        display_fps: int = 30,
-        process_fps: int = 3,
+        source: str = LIVE_SOURCE,
         queue_size: int = 2,
-        interpolate: bool = False
+        loop: Optional[asyncio.AbstractEventLoop] = None,
     ):
-        """
-        Args:
-            pipeline: ML detection pipeline instance
-            display_fps: Target display frame rate
-            process_fps: ML processing frame rate (lower = less lag)
-            queue_size: Max frames in processing queue
-            interpolate: Whether to interpolate bounding boxes
-        """
         self.pipeline = pipeline
-        self.display_fps = display_fps
-        self.process_fps = process_fps
-        self.queue_size = queue_size
-        self.interpolate = interpolate
-        
-        # Processing queue and results cache
-        self.frame_queue = Queue(maxsize=queue_size)
+        self.source = source
+        self.loop = loop  # the app's event loop: the DB engine and WebSockets belong to it
+        self.frame_queue: Queue = Queue(maxsize=queue_size)
         self.result_cache: Optional[Dict[str, Any]] = None
         self.result_lock = Lock()
-        
-        # Worker thread
         self.worker_thread: Optional[Thread] = None
         self.running = False
-        
-        logger.info(
-            f"StreamProcessor initialized: "
-            f"display={display_fps}fps, process={process_fps}fps, "
-            f"queue_size={queue_size}, interpolate={interpolate}"
-        )
-    
-    def start(self):
-        """Start processing worker thread."""
-        if self.running:
-            return
-        
+        self._persisted = False
+
+    def start(self) -> None:
         self.running = True
-        self.worker_thread = Thread(target=self._processing_worker, daemon=True)
+        self.worker_thread = Thread(target=self._processing_worker, daemon=True, name="live-inference")
         self.worker_thread.start()
-        logger.info("StreamProcessor worker thread started")
-    
-    def stop(self):
-        """Stop processing worker thread."""
+
+    def stop(self) -> None:
+        """Stop and wait. Blocking: never call this from the event loop."""
         self.running = False
         if self.worker_thread:
-            self.worker_thread.join(timeout=2.0)
-        logger.info("StreamProcessor worker thread stopped")
-    
-    def _processing_worker(self):
-        """Background worker that processes frames from the queue."""
-        # Create a new event loop for this thread
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        
-        try:
-            while self.running:
-                try:
-                    # Get frame from queue (non-blocking with timeout)
-                    frame, video_source = self.frame_queue.get(timeout=0.5)
-                    
-                    # Process through ML pipeline
-                    result = self.pipeline.process_frame(frame, video_source=video_source)
-                    
-                    # Add video_source to result for persistence
-                    result["video_source"] = video_source
-                    
-                    # Persist to database asynchronously
-                    try:
-                        loop.run_until_complete(self._persist_result(result, frame))
-                    except Exception as db_error:
-                        logger.error(f"Database persistence error: {db_error}", exc_info=True)
-                    
-                    # Update result cache
-                    with self.result_lock:
-                        self.result_cache = result
-                    
-                    self.frame_queue.task_done()
-                    
-                except Empty:
-                    # No frame to process, continue waiting
-                    continue
-                except Exception as e:
-                    logger.error(f"Error in processing worker: {e}", exc_info=True)
-                    # Never keep showing stale detections after inference fails.
-                    error_frame = frame.copy()
-                    cv2.putText(error_frame, "INFERENCE UNAVAILABLE - NO SAFETY ASSESSMENT", (10, 30),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-                    with self.result_lock:
-                        self.result_cache = {
-                            "annotated_frame": error_frame, "persons": [], "events": [],
-                            "violations": [], "inference_mode": "unavailable", "error": str(e),
-                        }
-                    self.frame_queue.task_done()
-        finally:
-            loop.close()
-    
-    async def _persist_result(self, result: Dict[str, Any], frame: np.ndarray):
-        """
-        Persist detection results to the database.
-        
-        Args:
-            result: Detection result from ML pipeline
-            frame: Original frame (for annotated frame storage)
-        """
-        async with async_session() as session:
-            persistence = PersistenceManager(session)
-            annotated_frame = result.get("annotated_frame")
-            await persistence.persist_frame_results(result, annotated_frame)
-    
-    def submit_frame(self, frame: np.ndarray, video_source: str = "webcam"):
-        """
-        Submit a frame for processing.
-        
-        If the queue is full, drops the oldest frame to avoid blocking.
-        
-        Args:
-            frame: Video frame to process
-            video_source: Source identifier
-        """
-        try:
-            # Try to add frame to queue (non-blocking)
-            self.frame_queue.put_nowait((frame, video_source))
-        except Exception:
-            # Queue is full - drop oldest frame and add new one
-            try:
-                self.frame_queue.get_nowait()  # Remove oldest
-                self.frame_queue.put_nowait((frame, video_source))
-                logger.debug("Frame queue full, dropped oldest frame")
-            except Exception:
-                pass
-    
-    def get_latest_result(self, fallback_frame: Optional[np.ndarray] = None) -> Dict[str, Any]:
-        """
-        Get the latest processing result.
-        
-        Args:
-            fallback_frame: Frame to use if no result is cached yet
-            
-        Returns:
-            Latest detection result with annotated frame
-        """
-        with self.result_lock:
-            if self.result_cache is not None:
-                return self.result_cache
-            else:
-                # No result yet - return empty result with fallback frame
-                return {
-                    "persons": [],
-                    "annotated_frame": fallback_frame,
-                    "frame_number": 0,
-                    "timestamp": datetime.now().isoformat(),
-                }
+            self.worker_thread.join(timeout=30)
 
-
-async def generate_live_stream(
-    cap: cv2.VideoCapture,
-    pipeline,
-    display_fps: int = 30,
-    process_fps: int = 3,
-    queue_size: int = 2,
-    interpolate: bool = False,
-):
-    """
-    Async generator for live video stream with ML processing.
-    
-    Yields JPEG-encoded frames for MJPEG streaming.
-    
-    Args:
-        cap: OpenCV VideoCapture instance
-        pipeline: ML detection pipeline
-        display_fps: Target display frame rate
-        process_fps: ML processing frame rate
-        queue_size: Max frames in processing queue
-        interpolate: Whether to interpolate bounding boxes
-        
-    Yields:
-        JPEG-encoded frame bytes in multipart format
-    """
-    processor = StreamProcessor(
-        pipeline=pipeline,
-        display_fps=display_fps,
-        process_fps=process_fps,
-        queue_size=queue_size,
-        interpolate=interpolate
-    )
-    
-    # Start background processing
-    processor.start()
-    
-    try:
-        # Calculate frame skip for processing
-        # Process every Nth frame based on fps ratio
-        if process_fps >= display_fps:
-            process_skip = 1  # Process every frame
+    def _run_async(self, coroutine) -> None:
+        if self.loop is None:
+            asyncio.run(coroutine)
         else:
-            process_skip = max(1, int(display_fps / process_fps))
-        
-        frame_count = 0
-        display_interval = 1.0 / display_fps  # Time between frames
-        
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
+            asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout=30)
+
+    def _processing_worker(self) -> None:
+        while self.running:
+            try:
+                frame = self.frame_queue.get(timeout=0.5)
+            except Empty:
+                continue
+            try:
+                result = self.pipeline.process_frame(frame, video_source=self.source)
+            except Exception as exc:
+                logger.exception("Live inference failed")
+                # Never keep showing stale detections after inference fails.
+                result = {"persons": [], "violations": [], "inference_mode": "unavailable", "error": str(exc)}
+            else:
+                try:
+                    self._run_async(self._persist(result))
+                    self._persisted = True
+                except Exception:
+                    logger.exception("Could not persist live result")
+            with self.result_lock:
+                self.result_cache = result
+            self.frame_queue.task_done()
+        self.pipeline.close_source(self.source)
+        if self._persisted:
+            try:
+                self._run_async(self._finalize())
+            except Exception:
+                logger.exception("Could not close live events")
+
+    async def _persist(self, result: Dict[str, Any]) -> None:
+        async with async_session() as session:
+            await PersistenceManager(session).persist_frame_results(result, result.get("annotated_frame"))
+
+    async def _finalize(self) -> None:
+        async with async_session() as session:
+            await PersistenceManager(session).finalize_video_processing(self.source)
+
+    def submit_frame(self, frame: np.ndarray) -> None:
+        """Queue a frame; if the queue is full, replace the oldest one."""
+        while True:
+            try:
+                self.frame_queue.put_nowait(frame)
+                return
+            except Full:
+                try:
+                    self.frame_queue.get_nowait()
+                    self.frame_queue.task_done()
+                except Empty:
+                    pass
+
+    def latest_result(self) -> Dict[str, Any]:
+        with self.result_lock:
+            return self.result_cache or {"persons": []}
+
+
+class LiveSession:
+    """The shared camera. Opens for the first viewer and closes after the last one."""
+
+    def __init__(self, open_camera: Callable[[], Any] = lambda: cv2.VideoCapture(0)):
+        self._open_camera = open_camera
+        self._lock = Lock()
+        self._viewers = 0
+        self._capture: Optional[Any] = None
+        self._thread: Optional[Thread] = None
+        self._running = False
+        self._frame: Optional[Tuple[int, np.ndarray]] = None
+        self._processor: Optional[StreamProcessor] = None
+
+    def acquire(self, pipeline, loop, process_fps: float, queue_size: int) -> bool:
+        """Join the session. Returns False if the camera cannot be opened. Blocking."""
+        with self._lock:
+            if self._running:
+                self._viewers += 1
+                return True
+            self._close()  # the previous capture ended by itself, e.g. the camera was unplugged
+            capture = self._open_camera()
+            if not capture.isOpened():
+                capture.release()
+                return False
+            self._capture, self._frame, self._viewers, self._running = capture, None, 1, True
+            self._processor = StreamProcessor(pipeline, queue_size=queue_size, loop=loop)
+            self._processor.start()
+            self._thread = Thread(target=self._capture_loop, args=(process_fps,), daemon=True, name="live-capture")
+            self._thread.start()
+            return True
+
+    def release(self) -> None:
+        """Leave the session; the last viewer closes the camera and the open events. Blocking."""
+        with self._lock:
+            self._viewers = max(0, self._viewers - 1)
+            if self._viewers == 0:
+                self._close()
+
+    def _close(self) -> None:
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=10)
+        if self._processor:
+            self._processor.stop()
+        if self._capture:
+            self._capture.release()
+        self._thread = self._processor = self._capture = None
+
+    def _capture_loop(self, process_fps: float) -> None:
+        interval, due, sequence = 1.0 / max(process_fps, 0.1), 0.0, 0
+        while self._running:
+            ok, frame = self._capture.read()
+            if not ok:
+                self._running = False
                 break
-            
-            frame_count += 1
-            
-            # Submit frame for processing at reduced rate
-            if frame_count % process_skip == 0:
-                processor.submit_frame(frame, video_source="webcam")
-            
-            # Always get latest result for display
-            result = processor.get_latest_result(fallback_frame=frame)
-            annotated = result.get("annotated_frame", frame)
-            
-            # Encode as JPEG
-            _, buffer = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
-            frame_bytes = buffer.tobytes()
-            
-            # Yield frame in multipart format
-            yield (
-                b'--frame\r\n'
-                b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n'
-            )
-            
-            # Control display frame rate
-            await asyncio.sleep(display_interval)
-            
-    except Exception as e:
-        logger.error(f"Error in live stream generator: {e}", exc_info=True)
+            sequence += 1
+            self._frame = (sequence, frame)
+            now = time.monotonic()
+            if now >= due:
+                self._processor.submit_frame(frame)
+                due = now + interval
+
+    def render(self, pipeline, after: int) -> Optional[Tuple[int, bytes]]:
+        """JPEG of the newest frame with the latest detections, or None if there is no newer frame."""
+        current, processor = self._frame, self._processor
+        if current is None or processor is None or current[0] <= after:
+            return None
+        sequence, frame = current
+        ok, buffer = cv2.imencode(
+            ".jpg", pipeline.annotate(frame, processor.latest_result()), [cv2.IMWRITE_JPEG_QUALITY, 85]
+        )
+        return (sequence, buffer.tobytes()) if ok else None
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+
+live_session = LiveSession()
+
+
+async def generate_live_stream(session: LiveSession, pipeline, display_fps: float):
+    """MJPEG parts for one viewer. The caller must have acquired `session`."""
+    interval, sent = 1.0 / display_fps, 0
+    try:
+        while session.running:
+            started = time.monotonic()
+            rendered = await asyncio.to_thread(session.render, pipeline, sent)
+            if rendered:
+                sent, jpeg = rendered
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+            await asyncio.sleep(max(0.001, interval - (time.monotonic() - started)))
     finally:
-        # Cleanup
-        processor.stop()
-        logger.info("Live stream generator stopped")
+        # Closing joins threads that need this event loop, and this code may be running
+        # in a cancelled task, so it is handed to a thread instead of awaited.
+        Thread(target=session.release, daemon=True, name="live-release").start()

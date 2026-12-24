@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 from typing import List, Optional
@@ -23,8 +26,11 @@ class EventResponse(BaseModel):
     start_frame: Optional[int] = None
     end_frame: Optional[int] = None
     end_timestamp: Optional[datetime] = None
+    start_seconds: Optional[float] = None
+    end_seconds: Optional[float] = None
     duration_frames: int = 1
     is_ongoing: bool = True
+    has_snapshot: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -92,6 +98,15 @@ async def get_event(event_id: str, db: AsyncSession = Depends(get_database)):
         raise HTTPException(status_code=404, detail="Event not found")
 
     return EventResponse.model_validate(event)
+
+
+@router.get("/{event_id}/snapshot")
+async def get_event_snapshot(event_id: str, db: AsyncSession = Depends(get_database)):
+    """The annotated frame saved when the event started."""
+    event = await db.get(ComplianceEvent, event_id)
+    if event is None or not event.has_snapshot or not Path(event.snapshot_path).is_file():
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return FileResponse(event.snapshot_path, media_type="image/jpeg")
 
 
 @router.get("/recent/violations")

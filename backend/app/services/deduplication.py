@@ -120,7 +120,7 @@ class DeduplicationManager:
                 # Continue same event, update the violations
                 # Use union to track all violations that occurred
                 active.missing_ppe = active.missing_ppe.union(current_ppe)
-                active.actions = current_actions  # Actions are instant, use current
+                active.actions = active.actions.union(current_actions)
                 active.last_frame = frame_number
                 return False, None, "continuing", None
 

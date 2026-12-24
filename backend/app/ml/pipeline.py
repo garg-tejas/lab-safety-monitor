@@ -1,57 +1,64 @@
-"""
-Main Detection Pipeline
+"""Detection pipeline: detect -> track -> associate -> filter -> annotate.
 
-Orchestrates detection, tracking, and temporal filtering.
+Models are shared and stateless; everything that depends on previous frames (tracks,
+temporal state, frame count) lives in a per-source `SourceState`. A live feed and a video
+job can therefore run at the same time without touching each other's state.
 """
+
+import logging
+import time
+from datetime import datetime
+from threading import Lock
+from typing import Any, Dict, Generator, List, Optional
+from uuid import uuid4
 
 import cv2
 import numpy as np
-import logging
-from typing import Dict, List, Any, Optional, Generator
-from datetime import datetime
-from uuid import uuid4
 
-from .detector_factory import get_detector
-from .temporal_filter import get_temporal_filter
-from .mask_utils import draw_person_with_ppe, draw_frame_info
 from ..core.config import settings
 from ..core.model_status import ModelUnavailableError
+from .association import associate
+from .detector_factory import get_detector
+from .mask_utils import draw_frame_info, draw_person_with_ppe
+from .temporal_filter import build_temporal_filter
+from .tracker import PersonTracker
 
 logger = logging.getLogger(__name__)
 
 
+class SourceState:
+    """Per-source memory. `run_id` makes person IDs unique across videos and restarts."""
+
+    def __init__(self):
+        self.run_id = uuid4().hex[:8]
+        self.tracker = PersonTracker(max_age=settings.TRACK_IDLE_FRAMES, min_hits=settings.TRACK_MIN_HITS)
+        self.temporal_filter = build_temporal_filter()
+        self.frame_count = 0
+        self.started = time.monotonic()
+
+
+def is_sampled(frame_idx: int, video_fps: float, target_fps: float) -> bool:
+    """Whether to process this frame so that the average rate is min(video_fps, target_fps)."""
+    if video_fps <= 0 or target_fps >= video_fps:
+        return True
+    ratio = target_fps / video_fps
+    return frame_idx == 0 or int(frame_idx * ratio) != int((frame_idx - 1) * ratio)
+
+
 class DetectionPipeline:
-    """
-    Main pipeline orchestrating detection and tracking.
-
-    Flow:
-    1. Sample frames at target FPS
-    2. Detect persons and PPE
-    3. Associate PPE with persons
-    4. Apply temporal filtering
-    5. Generate compliance events
-    """
-
     def __init__(self):
         self.detector = get_detector()
         self.ready = False
-        self.last_error = None
-        self.temporal_filter = get_temporal_filter()
+        self.last_error: Optional[str] = None
+        self.use_confidence_fusion = settings.TEMPORAL_FUSION_STRATEGY != "none"
+        self._sources: Dict[str, SourceState] = {}
+        self._model_lock = Lock()  # model runtimes are not safe to call concurrently
 
-        self.target_fps = settings.FRAME_SAMPLE_RATE
-        self.frame_count = 0
-        self.current_video_source: Optional[str] = None
-
-        self.show_masks = getattr(settings, "SHOW_MASKS", True)
-        self.mask_alpha = getattr(settings, "MASK_ALPHA", 0.4)
-        self.use_confidence_fusion = (
-            getattr(settings, "TEMPORAL_FUSION_STRATEGY", "ema") != "none"
-        )
-
-    def initialize(self):
-        """Initialize all ML models."""
+    def initialize(self) -> None:
+        """Load all models. Safe to call repeatedly."""
         try:
-            self.detector.initialize()
+            with self._model_lock:
+                self.detector.initialize()
         except Exception as exc:
             self.ready = False
             self.last_error = str(exc)
@@ -59,267 +66,153 @@ class DetectionPipeline:
         self.ready = True
         self.last_error = None
 
-    def status(self):
+    def status(self) -> Dict[str, Any]:
         return {
             "ready": self.ready,
             "inference_mode": "mock" if getattr(self.detector, "mock_mode", False) else "real",
+            "segmenter": getattr(self.detector, "segmenter_name", None),
             "error": self.last_error,
         }
 
-    def process_frame(
-        self, frame: np.ndarray, video_source: str = "video"
-    ) -> Dict[str, Any]:
-        """Process a single frame through the pipeline."""
-        # Reset state on video change
-        if video_source != self.current_video_source:
-            self.current_video_source = video_source
-            if hasattr(self.detector, "reset_video_state"):
-                self.detector.reset_video_state()
-            self.temporal_filter.clear_all()
-            self.frame_count = 0
+    def open_source(self, source: str) -> SourceState:
+        """Start `source` from a clean state, discarding any earlier run."""
+        state = self._sources[source] = SourceState()
+        return state
 
-        self.frame_count += 1
-        self.temporal_filter.begin_frame()
+    def close_source(self, source: str) -> None:
+        self._sources.pop(source, None)
+
+    def process_frame(
+        self, frame: np.ndarray, video_source: str = "video", video_time: Optional[float] = None
+    ) -> Dict[str, Any]:
+        """Run one frame of `video_source`. `video_time` is seconds from the start of a recording."""
+        state = self._sources.get(video_source) or self.open_source(video_source)
+        state.frame_count += 1
+        state.temporal_filter.begin_frame()
         timestamp = datetime.now()
 
-        result = {
-            "frame_number": self.frame_count,
-            "timestamp": timestamp.isoformat(),
-            "persons": [],
-            "violations": [],
-            "events": [],
-            "tracks": [],
-            "annotated_frame": None,
-        }
-
-        # Detect persons and PPE
         try:
-            detections = self.detector.detect(frame)
+            with self._model_lock:
+                detections = self.detector.detect(frame)
         except ModelUnavailableError as exc:
             self.ready = False
             self.last_error = str(exc)
             raise
-        result["inference_mode"] = "mock" if detections.get("simulated") else "real"
-        result["simulated"] = bool(detections.get("simulated"))
-        persons = detections.get("persons", [])
-        ppe_detections = detections.get("ppe_detections", {})
-        violation_detections = detections.get("violation_detections", {})
-        action_violations = detections.get("action_violations", [])
 
-        # Associate PPE with persons
-        persons = self.detector.associate_ppe_to_persons(
-            persons, ppe_detections, violation_detections, action_violations
+        simulated = bool(detections.get("simulated"))
+        absence_is_missing = bool(getattr(self.detector, "absence_is_missing", False))
+        persons = state.tracker.update(detections.get("persons", []))
+        associate(
+            persons,
+            detections.get("ppe_detections", {}),
+            detections.get("violation_detections", {}),
+            detections.get("action_violations", []),
+            required_ppe=settings.REQUIRED_PPE,
+            threshold=settings.ASSOCIATION_THRESHOLD,
+            absence_is_missing=absence_is_missing,
         )
-
-        # Process each person
         for person in persons:
-            track_id = person.get("track_id")
-            person_id = (
-                f"person_{track_id}"
-                if track_id is not None
-                else f"track_{person.get('id', 0)}"
-            )
-            if track_id is None:
-                track_id = person.get("id", 0)
+            person["person_id"] = f"person_{state.run_id}_{person['track_id']}"
+            self._filter_person(state, person, binary=absence_is_missing or not self.use_confidence_fusion)
+        state.temporal_filter.prune_idle(settings.TRACK_IDLE_FRAMES)
 
-            person_result = {
-                "person_id": person_id,
-                "track_id": track_id,
-                "box": person.get("box", [0, 0, 0, 0]),
-                "mask": person.get("mask"),
-                "detected_ppe": person.get("detected_ppe", []),
-                "missing_ppe": person.get("missing_ppe", []),
-                "action_violations": person.get("action_violations", []),
-                "detection_confidence": person.get("detection_confidence", {}),
-                "ppe_detections": person.get("ppe_detections", []),
-                "is_violation": person.get("is_violation", False),
-            }
-
-            # Apply temporal filtering
-            detection_confidence = person_result.get("detection_confidence", {})
-            if self.use_confidence_fusion and detection_confidence:
-                filter_result = self.temporal_filter.update_with_confidence(
-                    person_id, detection_confidence
-                )
-                person_result["fused_confidence"] = filter_result.get(
-                    "fused_confidence", {}
-                )
-            else:
-                filter_result = self.temporal_filter.update(
-                    person_id, person_result.get("missing_ppe", [])
-                )
-
-            person_result["stable_violation"] = filter_result["is_violation"]
-            person_result["stable_missing_ppe"] = filter_result["stable_missing_ppe"]
-
-            action_viols = person_result.get("action_violations", [])
-            has_action_violation = len(action_viols) > 0
-
-            # Generate event if violation detected
-            if filter_result["is_violation"] or has_action_violation:
-                all_violations = list(filter_result["stable_missing_ppe"])
-                for av in action_viols:
-                    all_violations.append(f"{av['action']} in lab")
-
-                event = {
-                    "id": str(uuid4()),
-                    "person_id": person_id,
-                    "track_id": track_id,
-                    "timestamp": timestamp.isoformat(),
-                    "video_source": video_source,
-                    "frame_number": self.frame_count,
-                    "detected_ppe": person_result.get("detected_ppe", []),
-                    "missing_ppe": filter_result["stable_missing_ppe"],
-                    "action_violations": [av["action"] for av in action_viols],
-                    "is_violation": True,
-                    "detection_confidence": person_result.get(
-                        "detection_confidence", {}
-                    ),
-                    "fused_confidence": person_result.get("fused_confidence", {}),
-                }
-                result["events"].append(event)
-                result["violations"].append(
-                    {
-                        "person_id": person_id,
-                        "track_id": track_id,
-                        "missing_ppe": filter_result["stable_missing_ppe"],
-                        "action_violations": [av["action"] for av in action_viols],
-                        "box": person_result.get("box"),
-                    }
-                )
-
-            result["persons"].append(person_result)
-            result["tracks"].append(
+        result = {
+            "frame_number": state.frame_count,
+            "timestamp": timestamp.isoformat(),
+            "video_source": video_source,
+            "video_time": time.monotonic() - state.started if video_time is None else video_time,
+            "inference_mode": "mock" if simulated else "real",
+            "simulated": simulated,
+            "persons": persons,
+            "violations": [
                 {
-                    "track_id": track_id,
-                    "person_id": person_id,
-                    "box": person_result.get("box"),
+                    "person_id": p["person_id"],
+                    "track_id": p["track_id"],
+                    "missing_ppe": p["stable_missing_ppe"],
+                    "actions": p["stable_actions"],
+                    "box": p["box"],
                 }
-            )
-
-        self.temporal_filter.prune_idle(settings.TRACK_IDLE_FRAMES)
-
-        # Annotate frame
-        result["annotated_frame"] = self._annotate_frame(
-            frame, result["persons"], violation_detections, action_violations
-        )
-        if result["simulated"]:
-            cv2.putText(result["annotated_frame"], "SIMULATED DEMO - NO MODEL INFERENCE", (10, 30),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-
+                for p in persons
+                if p["stable_violation"]
+            ],
+        }
+        result["annotated_frame"] = self.annotate(frame, result)
         return result
 
-    def _annotate_frame(
-        self,
-        frame: np.ndarray,
-        persons: List[Dict],
-        violation_detections: Optional[Dict] = None,
-        action_violations: Optional[List] = None,
-    ) -> np.ndarray:
-        """Draw annotations on frame."""
-        annotated = frame.copy()
-        num_violations = sum(1 for p in persons if p.get("stable_violation", False))
+    @staticmethod
+    def _filter_person(state: SourceState, person: Dict[str, Any], binary: bool) -> None:
+        actions: Dict[str, float] = {}
+        for item in person["action_violations"]:
+            actions[item["action"]] = max(actions.get(item["action"], 0.0), item["score"])
+        if binary:
+            filtered = state.temporal_filter.update(person["person_id"], person["missing_ppe"], actions)
+        else:
+            filtered = state.temporal_filter.update_with_confidence(
+                person["person_id"], person["detection_confidence"], actions
+            )
+        # A tentative track may be a detector ghost, so it cannot raise a violation yet.
+        stable = filtered["is_violation"] and person["track_state"] == "confirmed"
+        person["fused_confidence"] = filtered.get("fused_confidence", {})
+        person["stable_violation"] = stable
+        person["stable_missing_ppe"] = filtered["stable_missing_ppe"] if stable else []
+        person["stable_actions"] = filtered["stable_actions"] if stable else []
 
+    @staticmethod
+    def annotate(frame: np.ndarray, result: Dict[str, Any]) -> np.ndarray:
+        """Draw a result on a frame. The live feed also uses this to put the latest result on newer frames."""
+        persons: List[Dict[str, Any]] = result.get("persons", [])
+        annotated = frame.copy()
         for person in persons:
             annotated = draw_person_with_ppe(
                 annotated,
                 person,
                 person.get("ppe_detections", []),
-                show_masks=self.show_masks,
-                mask_alpha=self.mask_alpha,
+                show_masks=settings.SHOW_MASKS,
+                mask_alpha=settings.MASK_ALPHA,
             )
-
-        # Draw violation boxes
-        if violation_detections:
-            for ppe_type, viol_list in violation_detections.items():
-                for viol in viol_list:
-                    box = viol.get("box", [0, 0, 0, 0])
-                    if box != [0, 0, 0, 0]:
-                        x1, y1, x2, y2 = [int(c) for c in box]
-                        cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                        cv2.putText(
-                            annotated,
-                            ppe_type,
-                            (x1, y1 - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX,
-                            0.4,
-                            (0, 0, 255),
-                            1,
-                        )
-
-        # Draw action violations
-        if action_violations:
-            for action in action_violations:
-                box = action.get("box", [0, 0, 0, 0])
-                if box != [0, 0, 0, 0]:
-                    x1, y1, x2, y2 = [int(c) for c in box]
-                    cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                    label = f"Action: {action.get('action', 'violation')}"
-                    cv2.putText(
-                        annotated,
-                        label,
-                        (x1, y1 - 5),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.4,
-                        (0, 0, 255),
-                        1,
-                    )
-
-        annotated = draw_frame_info(
-            annotated, self.frame_count, len(persons), num_violations
-        )
+        violations = sum(1 for p in persons if p.get("stable_violation"))
+        annotated = draw_frame_info(annotated, result.get("frame_number", 0), len(persons), violations)
+        banner = None
+        if result.get("simulated"):
+            banner = "SIMULATED DEMO - NO MODEL INFERENCE"
+        elif result.get("inference_mode") == "unavailable":
+            banner = "INFERENCE UNAVAILABLE - NO SAFETY ASSESSMENT"
+        if banner:
+            cv2.putText(annotated, banner, (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
         return annotated
 
-    def process_video(self, video_path: str) -> Generator[Dict[str, Any], None, None]:
-        """Process a video file frame by frame."""
+    def process_video(
+        self, video_path: str, source: Optional[str] = None
+    ) -> Generator[Dict[str, Any], None, None]:
+        """Yield a result for each sampled frame of a video, always from a clean state."""
+        source = source or video_path
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             raise ValueError(f"Could not open video: {video_path}")
-
         video_fps = cap.get(cv2.CAP_PROP_FPS)
-        frame_skip = max(1, int(video_fps / self.target_fps))
+        self.open_source(source)
         frame_idx = 0
-
         try:
             while True:
-                ret, frame = cap.read()
-                if not ret:
+                ok, frame = cap.read()
+                if not ok:
                     break
-
-                if frame_idx % frame_skip == 0:
-                    result = self.process_frame(frame, video_source=video_path)
+                if is_sampled(frame_idx, video_fps, settings.FRAME_SAMPLE_RATE):
+                    seconds = frame_idx / video_fps if video_fps > 0 else None
+                    result = self.process_frame(frame, video_source=source, video_time=seconds)
                     result["video_frame_idx"] = frame_idx
                     yield result
-
                 frame_idx += 1
         finally:
             cap.release()
-
-    def load_known_persons(self, persons: List):
-        """Load known persons (legacy, not used with YOLOv8 tracking)."""
-        pass
-
-    def get_stats(self) -> Dict[str, Any]:
-        """Get pipeline statistics."""
-        return {
-            "frame_count": self.frame_count,
-            "current_video": self.current_video_source,
-        }
-
-    def reset(self):
-        """Reset pipeline state."""
-        self.temporal_filter.clear_all()
-        self.frame_count = 0
-        self.current_video_source = None
-        if hasattr(self.detector, "reset_video_state"):
-            self.detector.reset_video_state()
+            self.close_source(source)
 
 
-# Singleton
-_pipeline = None
+_pipeline: Optional[DetectionPipeline] = None
 
 
 def get_pipeline() -> DetectionPipeline:
+    """The process-wide pipeline. Models are shared; state is per source."""
     global _pipeline
     if _pipeline is None:
         _pipeline = DetectionPipeline()

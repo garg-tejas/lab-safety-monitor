@@ -5,10 +5,7 @@ from importlib import import_module
 _EXPORTS = {
     "SAM3Detector": ".sam3_detector",
     "get_detector": ".sam3_detector",
-    "FaceRecognizer": ".face_recognition",
-    "get_face_recognizer": ".face_recognition",
     "TemporalFilter": ".temporal_filter",
-    "get_temporal_filter": ".temporal_filter",
     "DetectionPipeline": ".pipeline",
     "get_pipeline": ".pipeline",
 }

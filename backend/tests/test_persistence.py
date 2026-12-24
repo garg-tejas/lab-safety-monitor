@@ -1,12 +1,14 @@
 from datetime import datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api.routes.events import EventResponse
 from app.core.config import settings
-from app.core.database import repair_missing_ppe
+from app.core.database import Base, add_missing_columns, repair_missing_ppe
 from app.models.event import ComplianceEvent
+from app.models.person import Person
 from app.services import persistence
 from app.services.deduplication import DeduplicationManager
 
@@ -29,13 +31,14 @@ def frame(n, people, source="v", **extra):
     }
 
 
-def person(missing=(), pid="person_1"):
+def person(missing=(), pid="person_1", actions=(), state="confirmed"):
     return {
         "person_id": pid,
         "track_id": 1,
+        "track_state": state,
         "stable_violation": bool(missing),
         "stable_missing_ppe": list(missing),
-        "action_violations": [],
+        "stable_actions": list(actions),
         "detected_ppe": [],
         "detection_confidence": {},
     }
@@ -98,3 +101,37 @@ async def test_events_corrupted_by_older_versions_are_repaired(manager, session)
     assert await repair_missing_ppe(await session.connection()) == 1
     await session.refresh(event)
     assert event.missing_ppe == ["mask"]
+
+
+async def test_actions_and_ppe_seen_during_an_event_are_saved_when_it_closes(manager, session):
+    await manager.persist_frame_results(frame(1, [person(["mask"])]), None)
+    await manager.persist_frame_results(frame(2, [person(["mask"], actions=["drinking"])]), None)
+    await manager.persist_frame_results(frame(3, [person(["mask"])]), None)
+    await manager.finalize_video_processing("v")
+    [event] = await events(session)
+    assert (event.missing_ppe, event.action_violations) == (["mask"], ["drinking"])
+
+
+async def test_event_times_are_video_seconds(manager, session):
+    for n in range(1, 6):
+        people = [person(["mask"])] if n < 4 else [person()]
+        await manager.persist_frame_results(frame(n, people, video_time=10 + n / 10), None)
+    [event] = await events(session)
+    assert (event.start_seconds, event.end_seconds) == pytest.approx((10.1, 10.3))
+
+
+async def test_tentative_tracks_leave_no_record(manager, session):
+    await manager.persist_frame_results(frame(1, [person(["mask"], state="tentative")]), None)
+    assert await events(session) == []
+    assert (await session.execute(select(Person))).all() == []
+
+
+async def test_databases_from_older_versions_get_new_columns(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/old.db")
+    async with engine.begin() as conn:
+        await conn.execute(text("CREATE TABLE compliance_events (id VARCHAR PRIMARY KEY, missing_ppe JSON)"))
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(add_missing_columns)
+        columns = {row[1] for row in await conn.execute(text("PRAGMA table_info(compliance_events)"))}
+    await engine.dispose()
+    assert {"start_seconds", "end_seconds"} <= columns

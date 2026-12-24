@@ -1,28 +1,18 @@
-from typing import Dict, Any
+from collections import defaultdict
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-import numpy as np
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..core.websocket import manager as ws_manager
-from ..services.event_service import EventService
-from ..services.person_service import PersonService
-from ..services.deduplication import get_deduplication_manager
+from .deduplication import get_deduplication_manager
+from .event_service import EventService
+from .person_service import PersonService
 
-
-def to_python_type(value):
-    """Convert numpy types to native Python types."""
-    if isinstance(value, np.integer):
-        return int(value)
-    elif isinstance(value, np.floating):
-        return float(value)
-    elif isinstance(value, np.ndarray):
-        return value.tolist()
-    elif isinstance(value, np.bool_):
-        return bool(value)
-    return value
+# Seconds of recent processed frames per source: a closed event ends at an earlier frame.
+_frame_seconds: Dict[str, Dict[int, float]] = defaultdict(dict)
 
 
 class PersistenceManager:
@@ -34,198 +24,126 @@ class PersistenceManager:
         self.person_service = PersonService(session)
         self.dedup_manager = get_deduplication_manager()
 
-    async def persist_frame_results(
-        self, result: Dict[str, Any], snapshot_frame
-    ) -> Dict[str, Any]:
-        """
-        Persist events and update person records from a frame result.
+    async def persist_frame_results(self, result: Dict[str, Any], snapshot_frame) -> Dict[str, Any]:
+        """Create, continue or close events for one processed frame.
 
-        Uses deduplication to prevent creating duplicate events for ongoing violations.
-        Only creates new events when:
-        - A new violation starts
-        - The violation type changes (different missing PPE)
-
-        Returns:
-            Dict with 'created_events' and 'closed_events' counts
+        Returns a dict with 'created_events' and 'closed_events' counts.
         """
         # Explicit mock/demo output must never create real people or safety events.
         if result.get("simulated") or result.get("inference_mode") == "mock":
             return {"created_events": 0, "closed_events": 0, "simulated": True}
-        persons = result.get("persons", [])
-        frame_number = to_python_type(result.get("frame_number", 0))
-        timestamp_str = result.get("timestamp")
-        timestamp = (
-            datetime.fromisoformat(timestamp_str) if timestamp_str else datetime.now()
-        )
+        source = result.get("video_source", "unknown")
+        frame_number = int(result.get("frame_number", 0))
+        timestamp = datetime.fromisoformat(result["timestamp"])
+        self._remember_time(source, frame_number, result.get("video_time"))
+        # Tentative tracks may be detector ghosts; they get no record until confirmed.
+        persons = [p for p in result.get("persons", []) if p.get("track_state") != "tentative"]
+        created: List[Dict[str, Any]] = []
+        closed = 0
 
-        created_events = 0
-        closed_events = 0
-
-        # Process each person in the frame
         for person in persons:
-            person_id = person.get("person_id")
-            if not person_id:
+            person_id = person["person_id"]
+            await self.person_service.get_or_create_person(person_id)
+            missing_ppe = person.get("stable_missing_ppe", [])
+            actions = person.get("stable_actions", [])
+            violations = [*missing_ppe, *(f"action:{action}" for action in actions)]
+            should_create, ended_id, _, final = self.dedup_manager.should_create_event(
+                person_id=person_id, video_source=source, missing_ppe=violations, frame_number=frame_number
+            )
+            if ended_id:
+                await self._close(ended_id, source, frame_number - 1, timestamp, final)
+                closed += 1
+            if not should_create:
                 continue
 
-            # Convert track_id to native Python int
-            track_id = to_python_type(person.get("track_id"))
-
-            # Skip track-only IDs for face-recognized persons check
-            if not person_id.startswith("track_"):
-                face_embedding = person.get("face_embedding")
-                await self.person_service.get_or_create_person(
-                    person_id, face_embedding
+            event_id = str(uuid4())
+            snapshot_path = None
+            if settings.ENABLE_SNAPSHOT_CAPTURE and snapshot_frame is not None:
+                snapshot_path = await self.event_service.save_snapshot(
+                    snapshot_frame, settings.SNAPSHOTS_DIR, f"{event_id}.jpg"
                 )
-
-            # Get violation info from temporal filter results
-            is_stable_violation = person.get("stable_violation", False)
-            stable_missing_ppe = person.get("stable_missing_ppe", [])
-            action_violations = person.get("action_violations", [])
-            video_source = result.get("video_source", "unknown")
-
-            # Action violations (Drinking/Eating) are immediate violations
-            has_action_violation = len(action_violations) > 0
-
-            # Combine missing PPE with action violations for deduplication
-            all_violations = list(stable_missing_ppe) if is_stable_violation else []
-            for av in action_violations:
-                all_violations.append(f"action:{av.get('action', 'unknown')}")
-
-            # Use deduplication to determine if we should create an event
-            should_create, ended_event_id, reason, final_ppe = (
-                self.dedup_manager.should_create_event(
-                    person_id=person_id,
-                    video_source=video_source,
-                    missing_ppe=all_violations,
-                    frame_number=frame_number,
-                )
+            await self.event_service.create_event(
+                event_id=event_id,
+                person_id=person_id,
+                track_id=int(person["track_id"]),
+                timestamp=timestamp,
+                video_source=source,
+                frame_number=frame_number,
+                detected_ppe=person.get("detected_ppe", []),
+                missing_ppe=missing_ppe,
+                action_violations=actions,
+                is_violation=True,
+                detection_confidence=person.get("detection_confidence"),
+                snapshot_path=snapshot_path,
+                start_frame=frame_number,
+                start_seconds=result.get("video_time"),
             )
-
-            # Close ended event if any
-            if ended_event_id:
-                # Extract PPE and actions from final violations dict
-                final_ppe_list = []
-                final_actions_list = []
-
-                if isinstance(final_ppe, dict):
-                    final_ppe_list = final_ppe.get("ppe", [])
-                    final_actions_list = final_ppe.get("actions", [])
-                elif isinstance(final_ppe, list):
-                    # Backward compatibility: if it's still a list, separate them
-                    for item in final_ppe:
-                        if item.startswith("action:"):
-                            final_actions_list.append(item.replace("action:", ""))
-                        else:
-                            final_ppe_list.append(item)
-
-                await self.event_service.close_event(
-                    event_id=ended_event_id,
-                    end_frame=frame_number - 1,  # Ended on previous frame
-                    end_timestamp=timestamp,
-                    final_missing_ppe=final_ppe_list,
-                )
-                closed_events += 1
-
-            # Create new event if needed
-            if should_create and (is_stable_violation or has_action_violation):
-                # Generate event ID
-                event_id = str(uuid4())
-
-                # Save snapshot for new violations
-                snapshot_path = None
-                if settings.ENABLE_SNAPSHOT_CAPTURE and snapshot_frame is not None:
-                    filename = f"{person_id}_{frame_number}.jpg"
-                    snapshot_path = await self.event_service.save_snapshot(
-                        snapshot_frame, settings.SNAPSHOTS_DIR, filename
-                    )
-
-                # Prepare action violations for storage
-                action_violation_names = [
-                    av.get("action", "unknown") for av in action_violations
-                ]
-
-                # Create the event
-                event = await self.event_service.create_event(
-                    person_id=person_id,
-                    track_id=track_id,
-                    timestamp=timestamp,
-                    video_source=video_source,
-                    frame_number=frame_number,
-                    detected_ppe=person.get("detected_ppe", []),
-                    missing_ppe=stable_missing_ppe,
-                    action_violations=action_violation_names,
-                    is_violation=True,
-                    detection_confidence=person.get("detection_confidence"),
-                    snapshot_path=snapshot_path,
-                    start_frame=frame_number,
-                )
-
-                # Register with deduplication manager
-                self.dedup_manager.register_event(
-                    event_id=event.id,
-                    person_id=person_id,
-                    video_source=video_source,
-                    missing_ppe=all_violations,
-                    frame_number=frame_number,
-                    timestamp=timestamp,
-                )
-
-                # Update person stats
-                if not person_id.startswith("track_"):
-                    await self.person_service.increment_event_counts(person_id, True)
-
-                # Broadcast event via WebSocket
-                await ws_manager.broadcast(
-                    {
-                        "type": "violation",
-                        "title": "New Safety Violation",
-                        "message": f"Person {person_id} missing {', '.join(all_violations)}",
-                        "timestamp": timestamp.isoformat(),
-                        "severity": "warning",
-                        "event_id": event.id,
-                        "person_id": person_id,
-                        "missing_ppe": all_violations,
-                    }
-                )
-
-                created_events += 1
+            self.dedup_manager.register_event(
+                event_id=event_id,
+                person_id=person_id,
+                video_source=source,
+                missing_ppe=violations,
+                frame_number=frame_number,
+                timestamp=timestamp,
+            )
+            await self.person_service.increment_event_counts(person_id, True)
+            created.append(self._alert(event_id, person_id, missing_ppe, actions, timestamp))
 
         # Tracks that left the scene must not leave their events open forever.
-        seen_ids = {p["person_id"] for p in persons if p.get("person_id")}
         for event_id, end_frame, final in self.dedup_manager.expire_unseen(
-            result.get("video_source", "unknown"), seen_ids, frame_number, settings.TRACK_IDLE_FRAMES
+            source, {p["person_id"] for p in persons}, frame_number, settings.TRACK_IDLE_FRAMES
         ):
-            await self.event_service.close_event(
-                event_id=event_id,
-                end_frame=end_frame,
-                end_timestamp=timestamp,
-                final_missing_ppe=final["ppe"],
-            )
-            closed_events += 1
+            await self._close(event_id, source, end_frame, timestamp, final)
+            closed += 1
 
         await self.session.commit()
-
-        return {
-            "created_events": created_events,
-            "closed_events": closed_events,
-        }
+        for alert in created:  # after the commit, so a client can fetch the event it is told about
+            await ws_manager.broadcast(alert)
+        return {"created_events": len(created), "closed_events": closed}
 
     async def finalize_video_processing(self, video_source: str) -> int:
-        """
-        Finalize all active violations when video processing completes.
-
-        Closes any ongoing events that weren't explicitly ended.
-        Returns the number of events closed.
-        """
-        events_to_close = self.dedup_manager.finalize_video(video_source)
-
-        for event_id, last_frame, final in events_to_close:
-            await self.event_service.close_event(
-                event_id=event_id,
-                end_frame=last_frame,
-                end_timestamp=datetime.now(),
-                final_missing_ppe=final["ppe"],
-            )
-
+        """Close every open event of a source when its video or live feed ends."""
+        events = self.dedup_manager.finalize_video(video_source)
+        for event_id, last_frame, final in events:
+            await self._close(event_id, video_source, last_frame, datetime.now(), final)
+        _frame_seconds.pop(video_source, None)
         await self.session.commit()
-        return len(events_to_close)
+        return len(events)
+
+    async def _close(
+        self, event_id: str, source: str, end_frame: int, timestamp: datetime, final: Dict[str, List[str]]
+    ) -> None:
+        await self.event_service.close_event(
+            event_id=event_id,
+            end_frame=end_frame,
+            end_timestamp=timestamp,
+            final_missing_ppe=final["ppe"],
+            final_actions=final["actions"],
+            end_seconds=_frame_seconds[source].get(end_frame),
+        )
+
+    @staticmethod
+    def _remember_time(source: str, frame_number: int, seconds: Optional[float]) -> None:
+        if seconds is not None:
+            history = _frame_seconds[source]
+            history[frame_number] = float(seconds)
+            history.pop(frame_number - settings.TRACK_IDLE_FRAMES - 2, None)
+
+    @staticmethod
+    def _alert(event_id, person_id, missing_ppe, actions, timestamp) -> Dict[str, Any]:
+        parts = []
+        if missing_ppe:
+            parts.append(f"missing {', '.join(missing_ppe)}")
+        if actions:
+            parts.append(f"{' and '.join(actions)} in the lab")
+        return {
+            "type": "violation",
+            "title": "New Safety Violation",
+            "message": f"{person_id}: {'; '.join(parts)}",
+            "timestamp": timestamp.isoformat(),
+            "severity": "warning",
+            "event_id": event_id,
+            "person_id": person_id,
+            "missing_ppe": missing_ppe,
+            "actions": actions,
+        }

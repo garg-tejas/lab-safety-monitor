@@ -44,7 +44,7 @@ class AvailabilityTests(unittest.TestCase):
     def setUp(self):
         self.settings = SimpleNamespace(
             PPE_PROMPTS=["lab coat"], DETECTION_CONFIDENCE_THRESHOLD=0.5,
-            REQUIRED_PPE=[], USE_MOCK_FACE=False, USE_MOCK_DETECTOR=False,
+            REQUIRED_PPE=[], USE_MOCK_DETECTOR=False, MULTI_SCALE_ENABLED=False,
             DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
         )
         self.fake_torch = module("torch", cuda=SimpleNamespace(is_available=lambda: False), float32="float32")
@@ -89,31 +89,15 @@ class AvailabilityTests(unittest.TestCase):
         self.assertTrue(result["simulated"])
         self.assertEqual(result["inference_mode"], "mock")
         self.assertIsNone(detector.model)
-        detector.associate_ppe_to_persons(result["persons"], result["ppe_detections"], {}, [])
-
-    def test_face_load_failure_never_invents_identity(self):
-        sys.modules["insightface.app"] = module("insightface.app", FaceAnalysis=Mock(side_effect=RuntimeError("missing")))
-        sys.modules["insightface"] = module("insightface")
-        recognizer = load("app.ml.face_recognition", "ml/face_recognition.py").FaceRecognizer()
-        recognizer._mock_detect = Mock()
-        with self.assertRaisesRegex(self.error, "No identities"):
-            recognizer.detect_faces(self.frame)
-        recognizer._mock_detect.assert_not_called()
-
-    def test_explicit_face_mock_is_labeled(self):
-        recognizer = load("app.ml.face_recognition", "ml/face_recognition.py").FaceRecognizer(mock_mode=True)
-        self.assertTrue(recognizer.detect_faces(self.frame)[0]["simulated"])
 
     def test_yolo_missing_weights_and_runtime_error_fail_closed(self):
         detector = load("app.ml.yolov11_detector", "ml/yolov11_detector.py").YOLOv11Detector()
         with self.assertRaisesRegex(self.error, "not configured"):
             detector.initialize()
         detector.model, detector.model_type, detector._initialized = object(), "pytorch", True
-        detector._detect_pytorch = Mock(side_effect=RuntimeError("unavailable"))
-        detector._mock_detect = Mock()
+        detector._run_model = Mock(side_effect=RuntimeError("unavailable"))
         with self.assertRaisesRegex(self.error, "inference failed"):
             detector.detect(self.frame)
-        detector._mock_detect.assert_not_called()
 
     def test_mock_factory_overrides_hybrid_without_mutating_real_singleton(self):
         sam_module = load("app.ml.sam3_detector", "ml/sam3_detector.py")
@@ -138,7 +122,7 @@ class AvailabilityTests(unittest.TestCase):
         pipeline = SimpleNamespace(initialize=Mock(side_effect=self.error("Missing local weights")))
         manager = SimpleNamespace(update_job=Mock())
         process = isolated_function("api/routes/stream.py", "_run_job", {
-            "get_pipeline": lambda: pipeline, "processing_manager": manager, "ModelUnavailableError": self.error,
+            "asyncio": asyncio, "get_pipeline": lambda: pipeline, "processing_manager": manager, "ModelUnavailableError": self.error,
         })
         asyncio.run(process("job-1", "example.mp4"))
         self.assertEqual(manager.update_job.call_args.kwargs, {"status": "failed", "error": "Missing local weights"})
@@ -154,10 +138,17 @@ class AvailabilityTests(unittest.TestCase):
         self.assertTrue(result["simulated"])
 
     def pipeline(self, detector):
+        self.settings.__dict__.update(
+            TEMPORAL_FUSION_STRATEGY="ema", TRACK_MIN_HITS=3, ASSOCIATION_THRESHOLD=0.3, SHOW_MASKS=True, MASK_ALPHA=0.4
+        )
         sys.modules["app.ml.detector_factory"] = module("app.ml.detector_factory", get_detector=lambda: detector)
-        temporal = SimpleNamespace(clear_all=Mock(), begin_frame=Mock(), prune_idle=Mock())
-        sys.modules["app.ml.temporal_filter"] = module("app.ml.temporal_filter", get_temporal_filter=lambda: temporal)
-        sys.modules["app.ml.mask_utils"] = module("app.ml.mask_utils", draw_person_with_ppe=Mock(), draw_frame_info=Mock())
+        temporal = SimpleNamespace(begin_frame=Mock(), prune_idle=Mock())
+        sys.modules["app.ml.temporal_filter"] = module("app.ml.temporal_filter", build_temporal_filter=lambda: temporal)
+        sys.modules["app.ml.mask_utils"] = module(
+            "app.ml.mask_utils", draw_person_with_ppe=Mock(), draw_frame_info=lambda frame, *args: frame
+        )
+        load("app.ml.association", "ml/association.py")
+        load("app.ml.tracker", "ml/tracker.py")
         return load("app.ml.pipeline", "ml/pipeline.py").DetectionPipeline()
 
     def test_pipeline_status_clearly_reports_unavailable_models(self):
@@ -172,11 +163,9 @@ class AvailabilityTests(unittest.TestCase):
     def test_pipeline_mock_output_has_metadata_and_visible_watermark(self):
         detector = SimpleNamespace(
             mock_mode=True, initialize=Mock(), detect=lambda frame: {"simulated": True, "persons": []},
-            associate_ppe_to_persons=lambda *args: [],
         )
         pipeline = self.pipeline(detector)
         pipeline.initialize()
-        pipeline._annotate_frame = lambda frame, *args: frame
         result = pipeline.process_frame(self.frame)
         self.assertTrue(result["simulated"])
         self.assertEqual(pipeline.status()["inference_mode"], "mock")
@@ -197,23 +186,18 @@ class AvailabilityTests(unittest.TestCase):
         self.assertEqual(result["status"], "degraded")
         self.assertEqual(result["inference"], state)
 
-    def test_face_runtime_failure_never_becomes_empty_success(self):
-        recognizer = load("app.ml.face_recognition", "ml/face_recognition.py").FaceRecognizer()
-        recognizer.app = SimpleNamespace(get=Mock(side_effect=RuntimeError("runtime failed")))
-        recognizer._initialized = True
-        with self.assertRaisesRegex(self.error, "inference failed"):
-            recognizer.detect_faces(self.frame)
-
     def test_live_worker_clears_stale_detections_after_model_failure(self):
         sys.modules["app.core.database"] = module("app.core.database", async_session=Mock())
         sys.modules["app.services"] = module("app.services")
         sys.modules["app.services.persistence"] = module("app.services.persistence", PersistenceManager=Mock())
         processor_class = load("app.ml.stream_processor", "ml/stream_processor.py").StreamProcessor
-        pipeline = SimpleNamespace(process_frame=Mock(side_effect=self.error("weights unavailable")))
+        pipeline = SimpleNamespace(
+            process_frame=Mock(side_effect=self.error("weights unavailable")), close_source=Mock()
+        )
         processor = processor_class(pipeline)
         processor.result_cache = {"persons": [{"id": "stale"}]}
         processor.running = True
-        calls = iter([(self.frame, "test")])
+        calls = iter([self.frame])
 
         def get_frame(**kwargs):
             try:

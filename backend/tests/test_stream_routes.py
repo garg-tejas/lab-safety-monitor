@@ -30,6 +30,13 @@ def test_upload_strips_directory_components(client, tmp_path):
     assert not (tmp_path.parent / "evil.mp4").exists()
 
 
+def test_upload_never_replaces_an_existing_video(client, tmp_path):
+    first = upload(client, "a.mp4", b"first").json()["filename"]
+    second = upload(client, "a.mp4", b"second").json()["filename"]
+    assert first != second
+    assert (tmp_path / "videos" / first).read_bytes() == b"first"
+
+
 def test_upload_rejects_non_video(client):
     assert upload(client, "notes.txt").status_code == 400
 
@@ -65,7 +72,7 @@ def test_job_registry_evicts_oldest_finished_jobs(client, monkeypatch):
     monkeypatch.setattr(settings, "MAX_RETAINED_JOBS", 3)
     ids = []
     for i in range(5):
-        job_id = stream.processing_manager.create_job(f"v{i}.mp4", f"v{i}.mp4")
+        job_id = stream.processing_manager.create_job(f"v{i}.mp4")
         stream.processing_manager.update_job(job_id, status="completed")
         ids.append(job_id)
     assert len(stream.processing_manager.jobs) <= 3

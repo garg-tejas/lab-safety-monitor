@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, Integer, LargeBinary
+from sqlalchemy import Column, String, DateTime, Integer
 from sqlalchemy.sql import func
 from uuid import uuid4
 from ..core.database import Base
@@ -9,12 +9,12 @@ def generate_uuid():
 
 
 class Person(Base):
+    """One tracked person in one run of one source. Not a cross-video identity."""
+
     __tablename__ = "persons"
 
     id = Column(String, primary_key=True, default=generate_uuid)
     name = Column(String, nullable=True)
-    face_embedding = Column(LargeBinary, nullable=True)  # Stored as bytes
-    thumbnail = Column(LargeBinary, nullable=True)
     first_seen = Column(DateTime, server_default=func.now())
     last_seen = Column(DateTime, server_default=func.now(), onupdate=func.now())
     total_events = Column(Integer, default=0)

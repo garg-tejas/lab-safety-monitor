@@ -1,11 +1,10 @@
-from typing import Optional, Tuple, List
+from typing import Optional
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.person import Person
-from ..ml.face_recognition import FaceRecognizer
 
 
 class PersonService:
@@ -14,58 +13,19 @@ class PersonService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def get_all_embeddings(self) -> List[Tuple[str, bytes]]:
-        """Fetch all stored person embeddings."""
-        result = await self.session.execute(
-            select(Person.id, Person.face_embedding).where(
-                Person.face_embedding.isnot(None)
-            )
-        )
-        return result.all()
-
     async def get_person(self, person_id: str) -> Optional[Person]:
         """Get a person by ID."""
         return await self.session.get(Person, person_id)
 
-    async def get_or_create_person(
-        self,
-        person_id: str,
-        embedding: Optional[object],
-        name: Optional[str] = None,
-        thumbnail: Optional[bytes] = None,
-    ) -> Person:
-        """Get or create a person record, updating embedding if provided."""
+    async def get_or_create_person(self, person_id: str) -> Person:
+        """Get or create a person record and refresh its last-seen time."""
         person = await self.get_person(person_id)
-
-        embedding_bytes = None
-        if embedding is not None:
-            embedding_bytes = FaceRecognizer.serialize_embedding(embedding)
-
+        now = datetime.now()
         if person is None:
-            person = Person(
-                id=person_id,
-                name=name,
-                face_embedding=embedding_bytes,
-                thumbnail=thumbnail,
-                first_seen=datetime.now(),
-                last_seen=datetime.now(),
-                total_events=0,
-                violation_count=0,
-            )
+            person = Person(id=person_id, first_seen=now, last_seen=now, total_events=0, violation_count=0)
             self.session.add(person)
         else:
-            update_data = {"last_seen": datetime.now()}
-            if name:
-                update_data["name"] = name
-            if embedding_bytes is not None:
-                update_data["face_embedding"] = embedding_bytes
-            if thumbnail is not None:
-                update_data["thumbnail"] = thumbnail
-
-            await self.session.execute(
-                update(Person).where(Person.id == person_id).values(**update_data)
-            )
-
+            person.last_seen = now
         return person
 
     async def increment_event_counts(self, person_id: str, is_violation: bool):

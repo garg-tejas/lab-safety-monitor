@@ -1,4 +1,4 @@
-from sqlalchemy import select, update
+from sqlalchemy import DDL, inspect, select, update
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from .config import settings
@@ -31,7 +31,19 @@ async def get_db():
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(add_missing_columns)
         await repair_missing_ppe(conn)
+
+
+def add_missing_columns(conn) -> None:
+    """Add nullable columns introduced after a database was created (create_all does not)."""
+    inspector = inspect(conn)
+    for table in Base.metadata.sorted_tables:
+        existing = {column["name"] for column in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name not in existing and column.nullable:
+                kind = column.type.compile(conn.dialect)
+                conn.execute(DDL(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {kind}'))
 
 
 async def repair_missing_ppe(conn) -> int:

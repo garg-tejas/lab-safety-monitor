@@ -2,6 +2,7 @@ from sqlalchemy import (
     Column,
     String,
     DateTime,
+    Float,
     Boolean,
     ForeignKey,
     JSON,
@@ -44,5 +45,11 @@ class ComplianceEvent(Base):
     start_frame = Column(Integer, nullable=True)  # Frame when violation started
     end_frame = Column(Integer, nullable=True)  # Frame when violation ended (null if ongoing)
     end_timestamp = Column(DateTime, nullable=True)  # When violation ended
-    duration_frames = Column(Integer, default=1)  # Total frames violation lasted
+    start_seconds = Column(Float, nullable=True)  # Seconds from the start of the video or feed
+    end_seconds = Column(Float, nullable=True)
+    duration_frames = Column(Integer, default=1)  # Processed (sampled) frames, not source frames
     is_ongoing = Column(Boolean, default=True)  # Whether violation is still active
+
+    @property
+    def has_snapshot(self) -> bool:
+        return bool(self.snapshot_path)
