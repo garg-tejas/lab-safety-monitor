@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, List, Optional
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
@@ -13,10 +13,11 @@ class Settings(BaseSettings):
 
     # App settings
     APP_NAME: str = "Lab Safety"
-    DEBUG: bool = True
+    DEBUG: bool = False
 
-    # API Settings
-    API_V1_PREFIX: str = "/api/v1"
+    # Access: clients must send this key; when unset only this machine can use the API
+    API_KEY: Optional[str] = None
+    # Origins of the dashboard
     CORS_ORIGINS: Annotated[List[str], NoDecode] = Field(
         default=["http://localhost:3000", "http://127.0.0.1:3000"]
     )
@@ -28,7 +29,6 @@ class Settings(BaseSettings):
     DETECTOR_TYPE: str = Field(default="hybrid")
     DETECTION_CONFIDENCE_THRESHOLD: float = 0.5
     VIOLATION_CONFIDENCE_THRESHOLD: float = 0.3
-    FACE_RECOGNITION_THRESHOLD: float = 0.6
 
     # HuggingFace authentication (required for gated models like SAM3)
     HF_TOKEN: Optional[str] = Field(default=None)
@@ -36,30 +36,26 @@ class Settings(BaseSettings):
     # SAM3 settings
     SAM3_MODEL: str = "facebook/sam3"
     SAM3_MODEL_ID: str = "facebook/sam3"  # Real SAM3 model on HuggingFace
-    SAM3_MODEL_PATH: Optional[Path] = None
     USE_SAM3: bool = Field(default=True)
 
     # SAM2 settings
     SAM2_MODEL_TYPE: str = Field(default="sam2.1_hiera_base_plus")
     SAM2_MODEL_PATH: Optional[Path] = None
-    USE_SAM2: bool = Field(default=True)
-    USE_SAM2_VIDEO_PROPAGATION: bool = Field(default=True)
-    SAM2_PROPAGATE_INTERVAL: int = Field(default=2)
-    SAM2_SEGMENT_PPE: bool = Field(default=True)
+    USE_SAM2: bool = Field(default=False)  # used only when USE_SAM3 is false; installed separately
 
     # Mask settings
     MASK_DENSITY_THRESHOLD: float = Field(default=0.1)
-    MASK_CONTAINMENT_THRESHOLD: float = Field(default=0.5)
+    ASSOCIATION_THRESHOLD: float = Field(default=0.3)  # min overlap to give a detection to a person
     SHOW_MASKS: bool = Field(default=True)
     MASK_ALPHA: float = Field(default=0.4)
 
     # Mock mode
     USE_MOCK_DETECTOR: bool = False
-    USE_MOCK_FACE: bool = False
 
     # Temporal filtering
     FRAME_SAMPLE_RATE: int = 10
     TRACK_IDLE_FRAMES: int = Field(default=30, ge=1)  # frames before a vanished track's event is closed
+    TRACK_MIN_HITS: int = Field(default=3, ge=1)  # detections before a track can raise a violation
 
     # Uploads and jobs
     MAX_UPLOAD_MB: int = Field(default=500, ge=1)
@@ -79,13 +75,10 @@ class Settings(BaseSettings):
         default=3
     )  # ML processing rate (lower = faster)
     LIVE_STREAM_QUEUE_SIZE: int = Field(default=2)  # Max queued frames for processing
-    LIVE_STREAM_INTERPOLATE: bool = Field(
-        default=False
-    )  # Smooth bbox movement (optional)
 
     # Multi-scale detection
-    MULTI_SCALE_ENABLED: bool = Field(default=True)
-    MULTI_SCALE_FACTORS: List[float] = Field(default=[1.0, 1.5, 2.0])
+    MULTI_SCALE_ENABLED: bool = Field(default=False)  # runs the PPE model once per factor
+    MULTI_SCALE_FACTORS: List[float] = Field(default=[1.0, 1.5, 2.0])  # multiples of the input size
     MULTI_SCALE_NMS_THRESHOLD: float = Field(default=0.5)
 
     # PPE configuration
@@ -93,22 +86,6 @@ class Settings(BaseSettings):
         default=["safety goggles", "face mask", "lab coat", "gloves", "head mask"]
     )
     REQUIRED_PPE: List[str] = Field(default=["safety goggles", "face mask", "lab coat"])
-
-    PPE_CLASS_MAP: Dict[str, str] = Field(
-        default={
-            "Googles": "safety goggles",
-            "Mask": "face mask",
-            "Lab Coat": "lab coat",
-            "Head Mask": "head mask",
-            "Gloves": "gloves",
-        }
-    )
-
-    VIOLATION_CLASSES: List[str] = Field(
-        default=["No Gloves", "No googles", "No Head Mask", "No Lab coat", "No Mask"]
-    )
-
-    ACTION_VIOLATION_CLASSES: List[str] = Field(default=["Drinking", "Eating"])
 
     # Paths
     BASE_DIR: Path = Path(__file__).parent.parent.parent
@@ -153,11 +130,6 @@ class Settings(BaseSettings):
                 self,
                 "SAM2_MODEL_PATH",
                 self.WEIGHTS_DIR / "sam2" / "sam2.1_hiera_base_plus.pt",
-            )
-
-        if self.SAM3_MODEL_PATH is None:
-            object.__setattr__(
-                self, "SAM3_MODEL_PATH", self.WEIGHTS_DIR / "sam3" / "sam3.pt"
             )
 
         # Set YOLOv11 model path (prefer .pt over .onnx)

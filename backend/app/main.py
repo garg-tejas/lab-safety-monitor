@@ -1,8 +1,9 @@
+import asyncio
 import logging
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -51,9 +52,9 @@ from .api.routes import (
     ws_router,
 )
 from .core.config import settings
-from .core.database import async_session, init_db
+from .core.database import init_db
+from .core.security import require_access
 from .ml.pipeline import get_pipeline
-from .services.person_service import PersonService
 
 
 @asynccontextmanager
@@ -69,19 +70,11 @@ async def lifespan(app: FastAPI):
     settings.WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
     settings.SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Initialize pipeline and load persisted person embeddings
-    pipeline = get_pipeline()
     try:
-        pipeline.initialize()
+        await asyncio.to_thread(get_pipeline().initialize)
     except RuntimeError as exc:
         # Keep diagnostics/API available while inference is explicitly unavailable.
         logging.getLogger(__name__).error("Detection pipeline unavailable: %s", exc)
-    async with async_session() as session:
-        person_service = PersonService(session)
-        embeddings = await person_service.get_all_embeddings()
-        if embeddings:
-            pipeline.load_known_persons(embeddings)
-            print(f"Loaded {len(embeddings)} known persons")
 
     yield
 
@@ -96,45 +89,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS middleware for frontend
-# In debug mode, allow common development origins
-# In production, use specific origins from settings
-if settings.DEBUG:
-    # Allow common development ports and origins
-    debug_origins = [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "http://localhost:8080",
-        "http://127.0.0.1:8080",
-    ] + settings.CORS_ORIGINS
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=debug_origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["*"],
-        expose_headers=["*"],
-    )
-else:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.CORS_ORIGINS,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["*"],
-        expose_headers=["*"],
-    )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-API-Key"],
+)
 
-# Include routers
-app.include_router(events_router, prefix="/api")
-app.include_router(persons_router, prefix="/api")
-app.include_router(stats_router, prefix="/api")
-app.include_router(stream_router, prefix="/api")
-app.include_router(ws_router, prefix="/api")
+for router in (events_router, persons_router, stats_router, stream_router, ws_router):
+    app.include_router(router, prefix="/api", dependencies=[Depends(require_access)])
 
 
 @app.get("/")
