@@ -1,4 +1,17 @@
+import { STORAGE_KEYS, getStorageItem } from './storage';
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+/** Media elements and WebSockets cannot send headers, so the key goes in the query string. */
+function withKey(url: string): string {
+  const key = getStorageItem(STORAGE_KEYS.API_KEY);
+  return key ? `${url}?api_key=${encodeURIComponent(key)}` : url;
+}
+
+function keyHeader(): Record<string, string> {
+  const key = getStorageItem(STORAGE_KEYS.API_KEY);
+  return key ? { 'X-API-Key': key } : {};
+}
 
 export interface SummaryStats {
   total_events: number;
@@ -26,6 +39,9 @@ export interface ComplianceEvent {
   end_timestamp?: string | null;
   duration_frames?: number;
   is_ongoing?: boolean;
+  start_seconds?: number | null;
+  end_seconds?: number | null;
+  has_snapshot?: boolean;
 }
 
 export interface Person {
@@ -60,12 +76,11 @@ export interface ProcessingJob {
   persons_count: number;
   unique_events?: number;  // Deduplicated event count
   error: string | null;
-  output_video: string | null;  // Path to annotated video
+  output_video: string | null;
 }
 
 export interface VideoFile {
   filename: string;
-  path: string;
   size_mb: number;
 }
 
@@ -86,10 +101,14 @@ class ApiClient {
       ...options,
       headers: {
         'Content-Type': 'application/json',
+        ...keyHeader(),
         ...options?.headers,
       },
     });
 
+    if (response.status === 401) {
+      throw new Error('The API key is missing or wrong. Set it on the Settings page.');
+    }
     if (!response.ok) {
       throw new Error(`API Error: ${response.status} ${response.statusText}`);
     }
@@ -155,12 +174,13 @@ class ApiClient {
     return this.fetch<ProcessingStatus>('/api/stream/status');
   }
 
-  async uploadVideo(file: File): Promise<{ message: string; filename: string; path: string }> {
+  async uploadVideo(file: File): Promise<{ message: string; filename: string }> {
     const formData = new FormData();
     formData.append('file', file);
 
     const response = await fetch(`${this.baseUrl}/api/stream/upload`, {
       method: 'POST',
+      headers: keyHeader(),
       body: formData,
     });
 
@@ -198,17 +218,25 @@ class ApiClient {
 
   // Get the URL for the processed/annotated video
   getProcessedVideoUrl(jobId: string): string {
-    return `${this.baseUrl}/api/stream/processed/${jobId}`;
+    return withKey(`${this.baseUrl}/api/stream/processed/${jobId}`);
   }
 
   // Get the URL for streaming the processed video as MJPEG
   getProcessedVideoStreamUrl(jobId: string): string {
-    return `${this.baseUrl}/api/stream/processed/${jobId}/stream`;
+    return withKey(`${this.baseUrl}/api/stream/processed/${jobId}/stream`);
   }
 
   // Get the URL for live webcam feed with real-time detection
   getLiveFeedUrl(): string {
-    return `${this.baseUrl}/api/stream/live/feed`;
+    return withKey(`${this.baseUrl}/api/stream/live/feed`);
+  }
+
+  getSnapshotUrl(eventId: string): string {
+    return withKey(`${this.baseUrl}/api/events/${eventId}/snapshot`);
+  }
+
+  getAlertSocketUrl(): string {
+    return withKey(`${this.baseUrl.replace(/^http/, 'ws')}/api/ws`);
   }
 }
 

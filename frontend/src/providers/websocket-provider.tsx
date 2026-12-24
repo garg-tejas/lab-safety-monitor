@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useRef } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import { api } from "@/lib/api";
 import { useDemoMode } from "@/providers/demo-context";
 
 // Define types for our WebSocket messages
@@ -14,6 +15,7 @@ export type AlertMessage = {
   event_id?: string;
   person_id?: string;
   missing_ppe?: string[];
+  actions?: string[];
 };
 
 type WebSocketContextType = {
@@ -37,27 +39,21 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState<AlertMessage | null>(null);
   const [recentAlerts, setRecentAlerts] = useState<{ message: AlertMessage; receivedAt: number }[]>([]);
-  const socketRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     if (isDemoMode) return;
-    // In a real app, URL should come from env vars
-    // Using explicit loopback IP to avoid issues
-    const wsUrl = "ws://127.0.0.1:8000/api/ws";
-    
-    // Check if running in browser
-    if (typeof window === "undefined") return;
+    let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let closed = false;
 
-    try {
-      const ws = new WebSocket(wsUrl);
-      socketRef.current = ws;
-
-      ws.onopen = () => {
-        console.log("WebSocket Connected");
+    const connect = () => {
+      socket = new WebSocket(api.getAlertSocketUrl());
+      socket.onopen = () => {
+        attempt = 0;
         setIsConnected(true);
       };
-
-      ws.onmessage = (event) => {
+      socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
           setLastMessage(data);
@@ -68,18 +64,20 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           console.error("Failed to parse WS message", e);
         }
       };
-
-      ws.onclose = () => {
-        console.log("WebSocket Disconnected");
+      socket.onclose = () => {
         setIsConnected(false);
+        if (closed) return;
+        retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempt)); // 1 s, 2 s, 4 s ... 30 s
+        attempt += 1;
       };
+    };
 
-      return () => {
-        ws.close();
-      };
-    } catch (err) {
-      console.error("WebSocket connection failed", err);
-    }
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      socket?.close();
+    };
   }, [isDemoMode]);
 
   return (

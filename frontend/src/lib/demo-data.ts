@@ -254,7 +254,6 @@ export const demoProcessingJobs: ProcessingJob[] = [
 export const demoVideos: VideoFile[] = [
     {
         filename: "lab_safety_demo.mp4",
-        path: "/demo/demo_h264.mp4",
         size_mb: 24.5,
     },
 ];

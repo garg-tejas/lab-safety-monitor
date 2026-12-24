@@ -10,7 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ComplianceEvent } from "@/lib/api";
+import { api, ComplianceEvent } from "@/lib/api";
 import { Clock, User, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -130,7 +130,15 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
                 </div>
               </TableCell>
               <TableCell>
-                {event.duration_frames && event.duration_frames > 1 ? (
+                {event.start_seconds != null && event.end_seconds != null ? (
+                  <div className="text-sm">
+                    <span className="font-medium">{(event.end_seconds - event.start_seconds).toFixed(1)}</span>
+                    <span className="text-muted-foreground ml-1">s</span>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {formatClock(event.start_seconds)} - {formatClock(event.end_seconds)}
+                    </p>
+                  </div>
+                ) : event.duration_frames && event.duration_frames > 1 ? (
                   <div className="text-sm">
                     <span className="font-medium">{event.duration_frames}</span>
                     <span className="text-muted-foreground ml-1">frames</span>
@@ -194,6 +202,16 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
                         All Clear
                       </Badge>
                     )}
+                  {event.has_snapshot && (
+                    <a
+                      href={api.getSnapshotUrl(event.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs underline text-muted-foreground hover:text-foreground"
+                    >
+                      Snapshot
+                    </a>
+                  )}
                 </div>
               </TableCell>
             </TableRow>
@@ -212,6 +230,11 @@ function formatPPE(ppe: string): string {
     .split(" ")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
+}
+
+function formatClock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
 function formatAction(action: string): string {

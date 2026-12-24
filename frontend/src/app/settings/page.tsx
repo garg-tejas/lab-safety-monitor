@@ -189,6 +189,8 @@ export default function SettingsPage() {
     return true;
   });
 
+  const [apiKey, setApiKey] = useState(() => getStorageItem(STORAGE_KEYS.API_KEY) ?? "");
+
   const handleThemeChange = (newTheme: "light" | "dark" | "system") => {
     setTheme(newTheme);
 
@@ -218,7 +220,13 @@ export default function SettingsPage() {
       showAnimations,
     };
 
-    const success = setStorageJSON(STORAGE_KEYS.SETTINGS, settings);
+    const keyChanged = apiKey !== (getStorageItem(STORAGE_KEYS.API_KEY) ?? "");
+    const keySaved = apiKey ? setStorageItem(STORAGE_KEYS.API_KEY, apiKey) : removeStorageItem(STORAGE_KEYS.API_KEY);
+    const success = setStorageJSON(STORAGE_KEYS.SETTINGS, settings) && keySaved;
+    if (success && keyChanged) {
+      window.location.reload(); // reconnect the alert socket and refetch with the new key
+      return;
+    }
 
     if (success) {
       toast.success("Settings Saved", {
@@ -405,6 +413,18 @@ export default function SettingsPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
+              <label className="block space-y-2">
+                <span className="text-sm font-medium">API key</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  placeholder="Only needed if the backend sets API_KEY"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                />
+                <span className="block text-xs text-muted-foreground">Stored in this browser only.</span>
+              </label>
               <SettingToggle
                 label="Auto-Refresh Data"
                 description="Automatically refresh dashboard data"

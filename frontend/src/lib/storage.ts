@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   SIDEBAR_COLLAPSED: `sentinelvision:sidebar-collapsed:${VERSION}`,
   THEME: `sentinelvision:theme:${VERSION}`,
   SETTINGS: `sentinelvision:settings:${VERSION}`,
+  API_KEY: `sentinelvision:api-key:${VERSION}`,
 } as const;
 
 /**

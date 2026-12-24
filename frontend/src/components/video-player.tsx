@@ -51,7 +51,7 @@ export function VideoProcessor() {
       const result = isDemoMode ? await Promise.resolve(demoProcessingJobs) : (await api.getProcessingJobs()).jobs;
       setJobs(result);
 
-      const hasActiveJobs = result.some((j) => j.status === "processing");
+      const hasActiveJobs = result.some((j) => j.status === "processing" || j.status === "pending");
       if (!hasActiveJobs && pollIntervalRef.current) {
         clearInterval(pollIntervalRef.current);
         pollIntervalRef.current = null;
@@ -119,14 +119,14 @@ export function VideoProcessor() {
     }
   };
 
-  const handleProcess = async (videoPath: string) => {
+  const handleProcess = async (filename: string) => {
     if (isDemoMode) {
       setError("Video processing is disabled in demo mode");
       return;
     }
     try {
       setError(null);
-      await api.startProcessing(videoPath);
+      await api.startProcessing(filename);
       await fetchJobs();
       startPolling();
     } catch (err) {
@@ -147,8 +147,8 @@ export function VideoProcessor() {
     }
   };
 
-  const getJobForVideo = (videoPath: string): ProcessingJob | undefined => {
-    return jobs.find((j) => j.video_path === videoPath || j.filename === videoPath.split("/").pop());
+  const getJobForVideo = (filename: string): ProcessingJob | undefined => {
+    return jobs.findLast((j) => j.filename === filename);
   };
 
   const getStatusBadge = (job: ProcessingJob | undefined) => {
@@ -436,14 +436,14 @@ export function VideoProcessor() {
             </div>
           ) : (
             videos.map((video) => {
-              const job = getJobForVideo(video.path);
+              const job = getJobForVideo(video.filename);
               const isProcessing = job?.status === "processing";
               const isCompleted = job?.status === "completed";
               const hasProcessedVideo = isCompleted && job?.output_video;
 
               return (
                 <div
-                  key={video.path}
+                  key={video.filename}
                   className={cn(
                     "flex items-center justify-between p-4 rounded-xl border transition-all duration-200",
                     isProcessing
@@ -516,7 +516,7 @@ export function VideoProcessor() {
                     {(!job || job.status === "failed") && (
                       <Button
                         size="sm"
-                        onClick={() => handleProcess(video.path)}
+                        onClick={() => handleProcess(video.filename)}
                         disabled={isProcessing || isDemoMode}
                         className="shadow-lg"
                       >
