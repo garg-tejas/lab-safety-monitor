@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | `event_metrics.py` | How good are the events, against annotations? | Your annotated clips. No annotated cohort exists yet, so there are no accuracy results. |
 | `filter_comparison.py` | What do EMA and hysteresis add over raw frames? | Simulated detector noise. Results: `results/filter_comparison.json` |
+| `face_verification.py` | How well does the recognizer tell people apart? | LFW, downloaded by scikit-learn. Results: `results/face_verification.json` |
 | `benchmark.py` | How fast is each stage? | A real video. Results: `results/benchmark_cpu.json` |
 
 ```sh
@@ -15,7 +16,7 @@ python -m eval.benchmark clip.mp4 --frames 100 --output eval/results/benchmark_g
 
 ## Offline event evaluation
 
-The standard-library evaluator `event_metrics.py` scores saved events, not video or detections. It loads no ML, API, database, or application modules.
+The standard-library evaluator `event_metrics.py` scores saved events, not video or detections. It loads no ML, API, database, or application modules. It has not been run on real annotated clips yet.
 
 Use a fixed, annotated clip cohort, including clips without violations. Export one event per violation label with `id`, `clip`, `subject`, `label`, `start`, and `end` (seconds from clip start). Split multi-label events into separate label records. Resolve ongoing events at the clip boundary. Map predicted subject/track IDs to annotated subject IDs explicitly; the evaluator does not infer identity correspondences or perform tracking evaluation.
 

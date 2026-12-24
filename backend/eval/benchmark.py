@@ -169,7 +169,9 @@ def main():
             "warmup_frames": args.warmup,
         },
         "config": {
-            "segmenter": "sam3" if settings.USE_SAM3 else "sam2" if settings.USE_SAM2 else "none",
+            "sam3_enabled": settings.USE_SAM3,
+            "sam2_enabled": settings.USE_SAM2,
+            "face_recognition": settings.ENABLE_FACE_RECOGNITION,
             "multi_scale": settings.MULTI_SCALE_ENABLED,
         },
         **benchmark(frames, args.warmup),

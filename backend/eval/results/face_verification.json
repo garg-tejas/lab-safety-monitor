@@ -1,0 +1,39 @@
+{
+  "dataset": "LFW DevTest, 1000 pairs, funneled images",
+  "model": "InsightFace buffalo_l",
+  "images_without_a_face": 11,
+  "configured_threshold": 0.5,
+  "rates": [
+    {
+      "threshold": 0.3,
+      "true_accept_rate": 0.974,
+      "false_accept_rate": 0.0,
+      "accuracy": 0.987
+    },
+    {
+      "threshold": 0.4,
+      "true_accept_rate": 0.968,
+      "false_accept_rate": 0.0,
+      "accuracy": 0.984
+    },
+    {
+      "threshold": 0.5,
+      "true_accept_rate": 0.948,
+      "false_accept_rate": 0.0,
+      "accuracy": 0.974
+    },
+    {
+      "threshold": 0.6,
+      "true_accept_rate": 0.804,
+      "false_accept_rate": 0.0,
+      "accuracy": 0.902
+    },
+    {
+      "threshold": 0.7,
+      "true_accept_rate": 0.462,
+      "false_accept_rate": 0.0,
+      "accuracy": 0.731
+    }
+  ],
+  "note": "The configured threshold was chosen after seeing this table."
+}
