@@ -7,10 +7,11 @@ Classes (12): Gloves, Googles, Head Mask, Lab Coat, Mask,
               Drinking, Eating
 """
 
-import cv2
-import numpy as np
 import logging
-from typing import Dict, List, Any, Optional, Tuple
+import re
+
+import numpy as np
+from typing import Dict, List, Any, Tuple
 from pathlib import Path
 from ..core.config import settings
 from ..core.model_status import ModelUnavailableError
@@ -21,42 +22,23 @@ logger = logging.getLogger(__name__)
 class YOLOv11Detector:
     """PPE Detector using trained YOLOv11 model."""
 
-    CLASS_NAMES = {
-        0: "Drinking",
-        1: "Eating",
-        2: "Gloves",
-        3: "Googles",
-        4: "Head Mask",
-        5: "Lab Coat",
-        6: "Mask",
-        7: "No Gloves",
-        8: "No Head Mask",
-        9: "No Lab coat",
-        10: "No Mask",
-        11: "No googles",
+    # Class names as they are spelled in the training data, normalised, so that a
+    # checkpoint is read by name and not by an assumed class order.
+    PPE_NAMES = {
+        "gloves": "gloves",
+        "googles": "safety goggles",
+        "goggles": "safety goggles",
+        "headmask": "head mask",
+        "labcoat": "lab coat",
+        "mask": "face mask",
     }
-
-    CLASS_MAPPING = {
-        2: "gloves",
-        3: "safety goggles",
-        4: "head mask",
-        5: "lab coat",
-        6: "face mask",
-    }
-
-    VIOLATION_CLASS_MAPPING = {
-        7: "gloves",
-        8: "head mask",
-        9: "lab coat",
-        10: "face mask",
-        11: "safety goggles",
-    }
-
-    ACTION_VIOLATIONS = {0: "drinking", 1: "eating"}
+    ACTION_NAMES = ("drinking", "eating")
 
     def __init__(self):
         self.model = None
         self.model_type = None
+        self.class_map: Dict[int, Tuple[str, str]] = {}
+        self.base_size = 640
         self.device = "cuda" if self._check_cuda() else "cpu"
         self.confidence_threshold = settings.DETECTION_CONFIDENCE_THRESHOLD
         self.violation_threshold = getattr(
@@ -65,7 +47,7 @@ class YOLOv11Detector:
         self._initialized = False
         self.last_error = None
 
-        self.multi_scale_enabled = getattr(settings, "MULTI_SCALE_ENABLED", True)
+        self.multi_scale_enabled = settings.MULTI_SCALE_ENABLED
         self.multi_scale_factors = getattr(
             settings, "MULTI_SCALE_FACTORS", [1.0, 1.5, 2.0]
         )
@@ -95,10 +77,7 @@ class YOLOv11Detector:
             raise ModelUnavailableError("YOLOv11 PPE weights were not found. Check YOLOV11_MODEL_PATH before processing.")
 
         try:
-            if model_path.suffix == ".onnx":
-                self._load_onnx_model(model_path)
-            else:
-                self._load_pytorch_model(model_path)
+            self._load_model(model_path)
 
             self._initialized = True
             logger.info(f"YOLOv11 loaded: {model_path.name} ({self.model_type})")
@@ -115,27 +94,32 @@ class YOLOv11Detector:
             self.last_error = "YOLOv11 could not load. Check local PPE weights and runtime dependencies. No detections were produced."
             raise ModelUnavailableError(self.last_error) from e
 
-    def _load_pytorch_model(self, model_path: Path):
+    def _load_model(self, model_path: Path):
+        """Load .pt or .onnx weights. Ultralytics does pre- and post-processing for both."""
         from ultralytics import YOLO
 
-        self.model = YOLO(str(model_path))
-        self.model_type = "pytorch"
+        self.model = YOLO(str(model_path), task="detect")
+        self.model_type = "onnx" if model_path.suffix == ".onnx" else "pytorch"
+        self._map_classes(self.model.names)
+        self.base_size = self._training_size()
 
-        if hasattr(self.model, "names") and self.model.names:
-            for class_id, class_name in self.model.names.items():
-                if class_id in self.CLASS_NAMES:
-                    self.CLASS_NAMES[class_id] = class_name
+    def _training_size(self) -> int:
+        size = (getattr(self.model, "overrides", None) or {}).get("imgsz", 640)
+        return int(max(size) if isinstance(size, (list, tuple)) else size)
 
-    def _load_onnx_model(self, model_path: Path):
-        import onnxruntime as ort
-
-        providers = (
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
-            if self.device == "cuda"
-            else ["CPUExecutionProvider"]
-        )
-        self.model = ort.InferenceSession(str(model_path), providers=providers)
-        self.model_type = "onnx"
+    def _map_classes(self, names: Dict[int, str]) -> None:
+        """Map class ids to (kind, item) from the names stored in the checkpoint."""
+        self.class_map = {}
+        for class_id, name in names.items():
+            key = re.sub(r"[^a-z]", "", name.lower())
+            if key in self.ACTION_NAMES:
+                self.class_map[class_id] = ("action", key)
+            elif key in self.PPE_NAMES:
+                self.class_map[class_id] = ("ppe", self.PPE_NAMES[key])
+            elif key.startswith("no") and key[2:] in self.PPE_NAMES:
+                self.class_map[class_id] = ("violation", self.PPE_NAMES[key[2:]])
+        if not any(kind == "violation" for kind, _ in self.class_map.values()):
+            raise ValueError(f"Checkpoint has no PPE violation classes: {list(names.values())[:12]}")
 
     def detect(self, frame: np.ndarray) -> Dict[str, Any]:
         """Detect PPE items and violations in a frame."""
@@ -154,10 +138,7 @@ class YOLOv11Detector:
             raise ModelUnavailableError(self.last_error or "YOLOv11 PPE model unavailable; no detections were produced.")
 
         try:
-            if self.model_type == "pytorch":
-                detections = self._detect_pytorch(frame)
-            else:
-                detections = self._detect_onnx(frame)
+            detections = self._run_model(frame)
 
             persons, ppe_detections, violation_detections, action_violations = (
                 self._parse_detections(detections, frame.shape[:2])
@@ -175,55 +156,31 @@ class YOLOv11Detector:
 
         return results
 
-    def _detect_pytorch(self, frame: np.ndarray) -> List[Dict]:
-        if self.multi_scale_enabled and len(self.multi_scale_factors) > 1:
-            return self._detect_multiscale(frame)
-        return self._detect_single_scale(frame, scale=1.0)
+    def _run_model(self, frame: np.ndarray) -> List[Dict]:
+        # An exported ONNX graph has a fixed input size, so it cannot run at other scales.
+        if self.multi_scale_enabled and len(self.multi_scale_factors) > 1 and self.model_type != "onnx":
+            merged = [d for factor in self.multi_scale_factors for d in self._predict(frame, factor)]
+            return self._apply_nms(merged)
+        return self._predict(frame)
 
-    def _detect_single_scale(self, frame: np.ndarray, scale: float = 1.0) -> List[Dict]:
-        h, w = frame.shape[:2]
+    def _predict(self, frame: np.ndarray, factor: float = 1.0) -> List[Dict]:
+        """One forward pass with the network input scaled by `factor`.
 
-        if scale != 1.0:
-            scaled_frame = cv2.resize(
-                frame, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_LINEAR
-            )
-        else:
-            scaled_frame = frame
-
-        min_threshold = min(self.confidence_threshold, self.violation_threshold)
-        results = self.model(scaled_frame, conf=min_threshold, verbose=False, save=False)
-
-        detections = []
-        for result in results:
-            for box in result.boxes:
-                xyxy = box.xyxy[0].cpu().numpy()
-                if scale != 1.0:
-                    xyxy = xyxy / scale
-
-                detections.append(
-                    {
-                        "class_id": int(box.cls[0]),
-                        "confidence": float(box.conf[0]),
-                        "box": [
-                            float(xyxy[0]),
-                            float(xyxy[1]),
-                            float(xyxy[2]),
-                            float(xyxy[3]),
-                        ],
-                    }
-                )
-
-        return detections
-
-    def _detect_multiscale(self, frame: np.ndarray) -> List[Dict]:
-        all_detections = []
-        for scale in self.multi_scale_factors:
-            all_detections.extend(self._detect_single_scale(frame, scale))
-
-        if not all_detections:
-            return []
-
-        return self._apply_nms(all_detections)
+        The scale must be set through `imgsz`: the model letterboxes any frame to that
+        size, so resizing the frame itself would change nothing.
+        """
+        size = max(32, round(self.base_size * factor / 32) * 32)
+        threshold = min(self.confidence_threshold, self.violation_threshold)
+        results = self.model(frame, imgsz=size, conf=threshold, verbose=False, save=False)
+        return [
+            {
+                "class_id": int(box.cls[0]),
+                "confidence": float(box.conf[0]),
+                "box": [float(v) for v in box.xyxy[0].tolist()],
+            }
+            for result in results
+            for box in result.boxes
+        ]
 
     def _apply_nms(self, detections: List[Dict]) -> List[Dict]:
         if not detections:
@@ -284,61 +241,6 @@ class YOLOv11Detector:
 
         return intersection / np.maximum(union, 1e-6)
 
-    def _detect_onnx(self, frame: np.ndarray) -> List[Dict]:
-        input_name = self.model.get_inputs()[0].name
-        input_shape = self.model.get_inputs()[0].shape
-        img_size = input_shape[2]
-
-        img_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        img_resized = cv2.resize(img_rgb, (img_size, img_size))
-        img_array = img_resized.transpose(2, 0, 1).astype(np.float32) / 255.0
-        img_array = np.expand_dims(img_array, axis=0)
-
-        outputs = self.model.run(None, {input_name: img_array})
-        output = outputs[0]
-
-        if len(output.shape) == 3:
-            output = output[0]
-
-        detections = []
-        h, w = frame.shape[:2]
-        scale_x, scale_y = w / img_size, h / img_size
-        min_threshold = min(self.confidence_threshold, self.violation_threshold)
-
-        for detection in output:
-            if len(detection) < 6:
-                continue
-
-            x1, y1, x2, y2, conf = [float(d) for d in detection[:5]]
-
-            if abs(x1) < 1.0 and abs(x2) < 1.0:
-                x1, y1, x2, y2 = x1 * w, y1 * h, x2 * w, y2 * h
-            else:
-                x1, y1, x2, y2 = x1 * scale_x, y1 * scale_y, x2 * scale_x, y2 * scale_y
-
-            if len(detection) == 6:
-                class_id = int(detection[5])
-                final_conf = conf
-            else:
-                class_scores = detection[5:]
-                class_id = int(np.argmax(class_scores))
-                final_conf = float(conf * class_scores[class_id])
-
-            if (
-                0 <= class_id <= 11
-                and 0 <= final_conf <= 1
-                and final_conf >= min_threshold
-            ):
-                detections.append(
-                    {
-                        "class_id": class_id,
-                        "confidence": final_conf,
-                        "box": [x1, y1, x2, y2],
-                    }
-                )
-
-        return detections
-
     def _parse_detections(
         self, detections: List[Dict], frame_shape: Tuple[int, int]
     ) -> Tuple:
@@ -352,38 +254,17 @@ class YOLOv11Detector:
             confidence = det["confidence"]
             box = det["box"]
 
-            if class_id in self.CLASS_MAPPING:
-                ppe_type = self.CLASS_MAPPING[class_id]
-                if confidence >= self.confidence_threshold:
-                    if ppe_type not in ppe_detections:
-                        ppe_detections[ppe_type] = []
-                    ppe_detections[ppe_type].append(
-                        {"box": box, "score": confidence, "mask": None}
-                    )
-
-            elif class_id in self.VIOLATION_CLASS_MAPPING:
-                if confidence >= self.violation_threshold:
-                    ppe_type = self.VIOLATION_CLASS_MAPPING[class_id]
-                    if ppe_type not in violation_detections:
-                        violation_detections[ppe_type] = []
-                    violation_detections[ppe_type].append(
-                        {
-                            "box": box,
-                            "score": confidence,
-                            "mask": None,
-                            "class_name": self.CLASS_NAMES.get(class_id, ""),
-                        }
-                    )
-
-            elif class_id in self.ACTION_VIOLATIONS:
-                action_violations.append(
-                    {
-                        "box": box,
-                        "score": confidence,
-                        "action": self.ACTION_VIOLATIONS[class_id],
-                        "class_name": self.CLASS_NAMES.get(class_id, ""),
-                    }
-                )
+            kind, name = self.class_map.get(class_id, (None, None))
+            threshold = self.confidence_threshold if kind == "ppe" else self.violation_threshold
+            if kind is None or confidence < threshold:
+                continue
+            entry = {"box": box, "score": confidence, "mask": None}
+            if kind == "ppe":
+                ppe_detections.setdefault(name, []).append(entry)
+            elif kind == "violation":
+                violation_detections.setdefault(name, []).append(entry)
+            else:
+                action_violations.append({**entry, "action": name})
 
         # Create person boxes from detections
         all_boxes = []
@@ -418,105 +299,6 @@ class YOLOv11Detector:
         ]
 
         return [{"id": 0, "box": person_box, "score": 0.9, "mask": None}]
-
-    def _mock_detect(self, frame: np.ndarray) -> Dict[str, Any]:
-        h, w = frame.shape[:2]
-        return {
-            "persons": [
-                {"id": 0, "box": [100, 50, 300, 400], "score": 0.95, "mask": None}
-            ],
-            "ppe_detections": {
-                "safety goggles": [],
-                "face mask": [
-                    {"box": [150, 200, 250, 280], "score": 0.8, "mask": None}
-                ],
-                "lab coat": [
-                    {"box": [100, 100, 300, 400], "score": 0.85, "mask": None}
-                ],
-                "gloves": [],
-                "head mask": [],
-            },
-            "violation_detections": {
-                "safety goggles": [
-                    {
-                        "box": [150, 100, 250, 180],
-                        "score": 0.75,
-                        "mask": None,
-                        "class_name": "no safety goggles",
-                    }
-                ],
-            },
-            "action_violations": [],
-            "frame_shape": (h, w),
-        }
-
-    def associate_ppe_to_persons(
-        self,
-        persons: List[Dict],
-        ppe_detections: Dict,
-        violation_detections: Optional[Dict] = None,
-        action_violations: Optional[List] = None,
-    ) -> List[Dict]:
-        """Associate PPE and violations with persons."""
-        required_ppe = set(settings.REQUIRED_PPE)
-        violation_detections = violation_detections or {}
-        action_violations = action_violations or []
-
-        for person in persons:
-            person["detected_ppe"] = []
-            person["missing_ppe"] = []
-            person["action_violations"] = []
-            person["detection_confidence"] = {}
-            person_box = person["box"]
-
-            for ppe_type, detections in ppe_detections.items():
-                for detection in detections:
-                    if self._boxes_overlap(person_box, detection["box"]):
-                        if ppe_type not in person["detected_ppe"]:
-                            person["detected_ppe"].append(ppe_type)
-                            person["detection_confidence"][ppe_type] = detection.get(
-                                "score", 0.0
-                            )
-                        break
-
-            for ppe_type, detections in violation_detections.items():
-                for detection in detections:
-                    if self._boxes_overlap(person_box, detection["box"]):
-                        if (
-                            ppe_type not in person["missing_ppe"]
-                            and ppe_type in required_ppe
-                        ):
-                            person["missing_ppe"].append(ppe_type)
-                            person["detection_confidence"][f"no_{ppe_type}"] = (
-                                detection.get("score", 0.0)
-                            )
-                        break
-
-            for action in action_violations:
-                if self._boxes_overlap(person_box, action["box"]):
-                    person["action_violations"].append(
-                        {"action": action["action"], "score": action["score"]}
-                    )
-
-            person["is_violation"] = (
-                len(person["missing_ppe"]) > 0 or len(person["action_violations"]) > 0
-            )
-
-        return persons
-
-    def _boxes_overlap(
-        self, box1: List[float], box2: List[float], threshold: float = 0.3
-    ) -> bool:
-        x1, y1 = max(box1[0], box2[0]), max(box1[1], box2[1])
-        x2, y2 = min(box1[2], box2[2]), min(box1[3], box2[3])
-
-        if x2 <= x1 or y2 <= y1:
-            return False
-
-        intersection = (x2 - x1) * (y2 - y1)
-        box2_area = (box2[2] - box2[0]) * (box2[3] - box2[1])
-
-        return box2_area > 0 and intersection / box2_area >= threshold
 
 
 # Singleton
