@@ -15,6 +15,7 @@ Improved logic:
 - Handles transitions smoothly without creating duplicates
 """
 
+from copy import deepcopy
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from dataclasses import dataclass
 from datetime import datetime
@@ -203,6 +204,14 @@ class DeduplicationManager:
             return None
         final = {"ppe": sorted(older.missing_ppe), "actions": sorted(older.actions)}
         return older.event_id, older.last_seen_frame, final
+
+    def snapshot(self, video_source: str) -> Dict[Tuple[str, str], ActiveViolation]:
+        """Copy of a source's state, to `restore` if its database transaction fails."""
+        return {key: deepcopy(v) for key, v in self.active_violations.items() if key[1] == video_source}
+
+    def restore(self, video_source: str, snapshot: Dict[Tuple[str, str], ActiveViolation]) -> None:
+        self.active_violations = {k: v for k, v in self.active_violations.items() if k[1] != video_source}
+        self.active_violations.update(snapshot)
 
     def expire_unseen(
         self,

@@ -32,9 +32,6 @@ class ComplianceEvent(Base):
     missing_ppe = Column(JSON, default=list)  # ["mask"]
     action_violations = Column(JSON, default=list)  # ["drinking", "eating"]
 
-    # Violation info
-    is_violation = Column(Boolean, default=False)
-
     # Confidence scores
     detection_confidence = Column(JSON, default=dict)
 

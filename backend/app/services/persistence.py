@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,29 @@ class PersistenceManager:
         if result.get("simulated") or result.get("inference_mode") == "mock":
             return {"created_events": 0, "closed_events": 0, "simulated": True}
         source = result.get("video_source", "unknown")
+        before = self.dedup_manager.snapshot(source)
+        images: List[str] = []
+        try:
+            created, closed = await self._store(result, source, snapshot_frame, images)
+            await self.session.commit()
+        except Exception:
+            # Nothing was stored, so forget it in memory too: the next frame opens the event again.
+            self.dedup_manager.restore(source, before)
+            await self.session.rollback()
+            for image in images:
+                Path(image).unlink(missing_ok=True)
+            raise
+        for alert in created:  # after the commit, so a client can fetch the event it is told about
+            await ws_manager.broadcast(alert)
+        return {"created_events": len(created), "closed_events": closed}
+
+    async def _store(
+        self, result: Dict[str, Any], source: str, snapshot_frame, images: List[str]
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Write one frame's changes to the session and add saved snapshots to `images`.
+
+        Returns the alerts for new events and the number of closed ones.
+        """
         frame_number = int(result.get("frame_number", 0))
         timestamp = datetime.fromisoformat(result["timestamp"])
         self._remember_time(source, frame_number, result.get("video_time"))
@@ -50,10 +74,12 @@ class PersistenceManager:
 
         for person in persons:
             person_id = person["person_id"]
-            await self.person_service.get_or_create_person(person_id, person.get("face_embedding"))
+            record = await self.person_service.get_or_create_person(person_id, person.get("face_embedding"))
             missing_ppe = person.get("stable_missing_ppe", [])
             actions = person.get("stable_actions", [])
             violations = [*missing_ppe, *(f"action:{action}" for action in actions)]
+            record.frames_seen = (record.frames_seen or 0) + 1
+            record.frames_compliant = (record.frames_compliant or 0) + (not violations)
             should_create, ended_id, _, final = self.dedup_manager.should_create_event(
                 person_id=person_id, video_source=source, missing_ppe=violations, frame_number=frame_number
             )
@@ -69,6 +95,7 @@ class PersistenceManager:
                 snapshot_path = await self.event_service.save_snapshot(
                     snapshot_frame, settings.SNAPSHOTS_DIR, f"{event_id}.jpg"
                 )
+                images.append(snapshot_path)
             await self.event_service.create_event(
                 event_id=event_id,
                 person_id=person_id,
@@ -79,7 +106,6 @@ class PersistenceManager:
                 detected_ppe=person.get("detected_ppe", []),
                 missing_ppe=missing_ppe,
                 action_violations=actions,
-                is_violation=True,
                 detection_confidence=person.get("detection_confidence"),
                 snapshot_path=snapshot_path,
                 start_frame=frame_number,
@@ -93,7 +119,7 @@ class PersistenceManager:
                 frame_number=frame_number,
                 timestamp=timestamp,
             )
-            await self.person_service.increment_event_counts(person_id, True)
+            await self.person_service.count_violation(person_id)
             created.append(self._alert(event_id, person_id, missing_ppe, actions, timestamp))
 
         # Tracks that left the scene must not leave their events open forever.
@@ -102,11 +128,7 @@ class PersistenceManager:
         ):
             await self._close(event_id, source, end_frame, timestamp, final)
             closed += 1
-
-        await self.session.commit()
-        for alert in created:  # after the commit, so a client can fetch the event it is told about
-            await ws_manager.broadcast(alert)
-        return {"created_events": len(created), "closed_events": closed}
+        return created, closed
 
     async def finalize_video_processing(self, video_source: str) -> int:
         """Close every open event of a source when its video or live feed ends."""

@@ -21,7 +21,6 @@ class EventResponse(BaseModel):
     detected_ppe: List[str]
     missing_ppe: List[str]
     action_violations: List[str] = []  # Drinking/Eating violations
-    is_violation: bool
     # Event deduplication fields
     start_frame: Optional[int] = None
     end_frame: Optional[int] = None
@@ -47,10 +46,9 @@ router = APIRouter(prefix="/events", tags=["events"])
 
 @router.get("", response_model=EventsListResponse)
 async def get_events(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     page_size: int = Query(20, ge=1, le=100),
     person_id: Optional[str] = None,
-    violations_only: bool = False,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     db: AsyncSession = Depends(get_database),
@@ -61,8 +59,6 @@ async def get_events(
     # Apply filters
     if person_id:
         query = query.where(ComplianceEvent.person_id == person_id)
-    if violations_only:
-        query = query.where(ComplianceEvent.is_violation.is_(True))
     if start_date:
         query = query.where(ComplianceEvent.timestamp >= start_date)
     if end_date:
@@ -116,7 +112,6 @@ async def get_recent_violations(
     """Get recent violation events."""
     query = (
         select(ComplianceEvent)
-        .where(ComplianceEvent.is_violation.is_(True))
         .order_by(desc(ComplianceEvent.timestamp))
         .limit(limit)
     )

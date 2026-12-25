@@ -7,7 +7,6 @@ import type { SummaryStats, ComplianceEvent, Person, TimelineData, PPEBreakdown,
 
 // Generate timestamps relative to current time
 const now = new Date();
-const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
 function hoursAgo(hours: number): string {
     return new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString();
@@ -17,12 +16,15 @@ function daysAgo(days: number): string {
     return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 }
 
+/** Local calendar day as YYYY-MM-DD, like the backend's timeline. */
+function dayAgo(days: number): string {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toLocaleDateString("en-CA");
+}
+
 // Demo summary statistics
 export const demoStats: SummaryStats = {
-    total_events: 247,
-    today_events: 23,
-    total_violations: 89,
-    today_violations: 7,
+    total_events: 89,
+    today_events: 7,
     total_persons: 12,
     compliance_rate: 78.4,
     last_updated: now.toISOString(),
@@ -39,7 +41,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["lab_coat", "gloves"],
         missing_ppe: ["safety_goggles", "face_mask"],
         action_violations: [],
-        is_violation: true,
         start_frame: 1200,
         end_frame: 1350,
         duration_frames: 150,
@@ -54,7 +55,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["safety_goggles", "face_mask"],
         missing_ppe: ["lab_coat"],
         action_violations: ["drinking"],
-        is_violation: true,
         start_frame: 850,
         end_frame: 920,
         duration_frames: 70,
@@ -69,7 +69,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["lab_coat"],
         missing_ppe: ["safety_goggles", "face_mask", "gloves"],
         action_violations: [],
-        is_violation: true,
         start_frame: 3400,
         end_frame: 3500,
         duration_frames: 100,
@@ -84,7 +83,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["face_mask", "gloves"],
         missing_ppe: ["safety_goggles", "lab_coat"],
         action_violations: [],
-        is_violation: true,
         start_frame: 5600,
         end_frame: 5700,
         duration_frames: 100,
@@ -99,7 +97,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["safety_goggles", "lab_coat", "gloves"],
         missing_ppe: ["face_mask"],
         action_violations: ["eating"],
-        is_violation: true,
         start_frame: 7800,
         end_frame: 7900,
         duration_frames: 100,
@@ -114,7 +111,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["face_mask"],
         missing_ppe: ["safety_goggles", "lab_coat", "gloves"],
         action_violations: [],
-        is_violation: true,
         start_frame: 9200,
         end_frame: 9300,
         duration_frames: 100,
@@ -129,7 +125,6 @@ export const demoEvents: ComplianceEvent[] = [
         detected_ppe: ["safety_goggles", "gloves"],
         missing_ppe: ["face_mask", "lab_coat"],
         action_violations: [],
-        is_violation: true,
         start_frame: 11500,
         end_frame: 11650,
         duration_frames: 150,
@@ -144,7 +139,6 @@ export const demoPersons: Person[] = [
         name: "Dr. Sarah Chen",
         first_seen: daysAgo(14),
         last_seen: hoursAgo(0.5),
-        total_events: 45,
         violation_count: 8,
         compliance_rate: 82.2,
     },
@@ -153,7 +147,6 @@ export const demoPersons: Person[] = [
         name: "Michael Rodriguez",
         first_seen: daysAgo(12),
         last_seen: hoursAgo(2.5),
-        total_events: 38,
         violation_count: 12,
         compliance_rate: 68.4,
     },
@@ -162,7 +155,6 @@ export const demoPersons: Person[] = [
         name: "Dr. Emily Watson",
         first_seen: daysAgo(10),
         last_seen: hoursAgo(1.2),
-        total_events: 52,
         violation_count: 5,
         compliance_rate: 90.4,
     },
@@ -171,7 +163,6 @@ export const demoPersons: Person[] = [
         name: "James Liu",
         first_seen: daysAgo(8),
         last_seen: hoursAgo(8.7),
-        total_events: 29,
         violation_count: 15,
         compliance_rate: 48.3,
     },
@@ -180,7 +171,6 @@ export const demoPersons: Person[] = [
         name: "Anna Kowalski",
         first_seen: daysAgo(6),
         last_seen: hoursAgo(4.1),
-        total_events: 34,
         violation_count: 7,
         compliance_rate: 79.4,
     },
@@ -189,7 +179,6 @@ export const demoPersons: Person[] = [
         name: null,
         first_seen: daysAgo(5),
         last_seen: daysAgo(1),
-        total_events: 18,
         violation_count: 3,
         compliance_rate: 83.3,
     },
@@ -198,7 +187,6 @@ export const demoPersons: Person[] = [
         name: "Dr. Robert Kim",
         first_seen: daysAgo(4),
         last_seen: daysAgo(0.5),
-        total_events: 21,
         violation_count: 4,
         compliance_rate: 81.0,
     },
@@ -207,7 +195,6 @@ export const demoPersons: Person[] = [
         name: "Lisa Thompson",
         first_seen: daysAgo(3),
         last_seen: daysAgo(0.2),
-        total_events: 15,
         violation_count: 2,
         compliance_rate: 86.7,
     },
@@ -215,13 +202,13 @@ export const demoPersons: Person[] = [
 
 // Demo timeline data (last 7 days)
 export const demoTimeline: TimelineData[] = [
-    { date: daysAgo(6).split("T")[0], violations: 8 },
-    { date: daysAgo(5).split("T")[0], violations: 12 },
-    { date: daysAgo(4).split("T")[0], violations: 6 },
-    { date: daysAgo(3).split("T")[0], violations: 15 },
-    { date: daysAgo(2).split("T")[0], violations: 9 },
-    { date: daysAgo(1).split("T")[0], violations: 11 },
-    { date: today.toISOString().split("T")[0], violations: 7 },
+    { date: dayAgo(6), violations: 8 },
+    { date: dayAgo(5), violations: 12 },
+    { date: dayAgo(4), violations: 6 },
+    { date: dayAgo(3), violations: 15 },
+    { date: dayAgo(2), violations: 9 },
+    { date: dayAgo(1), violations: 11 },
+    { date: dayAgo(0), violations: 7 },
 ];
 
 // Demo PPE breakdown
@@ -282,13 +269,10 @@ export const demoLiveViolations = [
 export function getDemoEvents(params: {
     page?: number;
     page_size?: number;
-    violations_only?: boolean;
 }): { events: ComplianceEvent[]; total: number; page: number; page_size: number } {
     const page = params.page || 1;
     const pageSize = params.page_size || 20;
-    const events = params.violations_only
-        ? demoEvents.filter(e => e.is_violation)
-        : demoEvents;
+    const events = demoEvents;
 
     const start = (page - 1) * pageSize;
     const end = start + pageSize;
@@ -314,7 +298,7 @@ export function getDemoPersons(page: number = 1, pageSize: number = 20): { perso
 
 // Helper to get recent violations
 export function getDemoRecentViolations(limit: number = 10): ComplianceEvent[] {
-    return demoEvents.filter(e => e.is_violation).slice(0, limit);
+    return demoEvents.slice(0, limit);
 }
 
 // Helper to get top violators

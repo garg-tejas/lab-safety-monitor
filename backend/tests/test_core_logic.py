@@ -135,7 +135,9 @@ class TestDeduplication:
         mgr = DeduplicationManager()
         start(mgr, ppe=("mask", "coat"))
         assert mgr.should_create_event("p", "v", ["mask"], 2)[2] == "continuing"
-        assert mgr.should_create_event("p", "v", ["mask", "coat"], 3)[2] == "continuing"
+        assert mgr.should_create_event("p", "v", ["mask", "goggles"], 3)[2] == "continuing"
+        [(_, _, final)] = mgr.finalize_video("v")
+        assert set(final["ppe"]) == {"mask", "coat", "goggles"}
 
     def test_disjoint_ppe_starts_new_event(self):
         mgr = DeduplicationManager()

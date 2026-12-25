@@ -15,9 +15,8 @@ class PersonResponse(BaseModel):
     name: Optional[str]
     first_seen: datetime
     last_seen: datetime
-    total_events: float
     violation_count: float
-    compliance_rate: float
+    compliance_rate: Optional[float]
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -38,7 +37,7 @@ router = APIRouter(prefix="/persons", tags=["persons"])
 
 @router.get("", response_model=PersonListResponse)
 async def get_persons(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_database),
 ):
@@ -67,7 +66,6 @@ async def get_persons(
                 name=p.name,
                 first_seen=p.first_seen,
                 last_seen=p.last_seen,
-                total_events=p.total_events,
                 violation_count=p.violation_count,
                 compliance_rate=p.compliance_rate,
             )
@@ -91,7 +89,6 @@ async def get_person(person_id: str, db: AsyncSession = Depends(get_database)):
         name=person.name,
         first_seen=person.first_seen,
         last_seen=person.last_seen,
-        total_events=person.total_events,
         violation_count=person.violation_count,
         compliance_rate=person.compliance_rate,
     )
@@ -153,8 +150,7 @@ async def update_person(
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
 
-    # Update fields if provided
-    if update.name is not None:
+    if "name" in update.model_fields_set:  # null clears the name
         person.name = update.name
 
     await db.commit()
@@ -165,7 +161,6 @@ async def update_person(
         name=person.name,
         first_seen=person.first_seen,
         last_seen=person.last_seen,
-        total_events=person.total_events,
         violation_count=person.violation_count,
         compliance_rate=person.compliance_rate,
     )

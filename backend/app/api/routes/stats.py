@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timedelta
@@ -36,17 +36,6 @@ async def get_summary_stats(db: AsyncSession = Depends(get_database)):
     )
     today_events = await db.scalar(today_events_query) or 0
 
-    # Violations
-    total_violations_query = select(func.count(ComplianceEvent.id)).where(
-        ComplianceEvent.is_violation.is_(True)
-    )
-    total_violations = await db.scalar(total_violations_query) or 0
-
-    today_violations_query = select(func.count(ComplianceEvent.id)).where(
-        ComplianceEvent.is_violation.is_(True), ComplianceEvent.timestamp >= today_start
-    )
-    today_violations = await db.scalar(today_violations_query) or 0
-
     # Unique persons
     total_persons_query = select(func.count(Person.id))
     total_persons = await db.scalar(total_persons_query) or 0
@@ -68,8 +57,6 @@ async def get_summary_stats(db: AsyncSession = Depends(get_database)):
     return {
         "total_events": total_events,
         "today_events": today_events,
-        "total_violations": total_violations,
-        "today_violations": today_violations,
         "total_persons": total_persons,
         "compliance_rate": round(compliance_rate, 1),
         "last_updated": datetime.now().isoformat(),
@@ -78,7 +65,7 @@ async def get_summary_stats(db: AsyncSession = Depends(get_database)):
 
 @router.get("/timeline")
 async def get_violation_timeline(
-    days: int = 7, db: AsyncSession = Depends(get_database)
+    days: int = Query(7, ge=1, le=3650), db: AsyncSession = Depends(get_database)
 ):
     """Get violations over time for charting."""
     start_date = datetime.now() - timedelta(days=days)
@@ -90,7 +77,6 @@ async def get_violation_timeline(
             func.count(ComplianceEvent.id).label("count"),
         )
         .where(
-            ComplianceEvent.is_violation.is_(True),
             ComplianceEvent.timestamp >= start_date,
         )
         .group_by(func.date(ComplianceEvent.timestamp))
@@ -108,9 +94,7 @@ async def get_violations_by_ppe(db: AsyncSession = Depends(get_database)):
     """Get violation breakdown by PPE type."""
     # This would require JSON querying which varies by database
     # For SQLite, we'll do it in Python
-    query = select(ComplianceEvent.missing_ppe).where(
-        ComplianceEvent.is_violation.is_(True)
-    )
+    query = select(ComplianceEvent.missing_ppe)
 
     result = await db.execute(query)
     events = result.scalars().all()

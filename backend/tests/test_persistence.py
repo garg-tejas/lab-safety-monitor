@@ -1,5 +1,6 @@
 from datetime import datetime
 
+import numpy as np
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -56,6 +57,42 @@ async def test_ongoing_violation_is_one_event_with_duration(manager, session):
     [event] = await events(session)
     assert (event.start_frame, event.end_frame, event.duration_frames) == (1, 3, 3)
     assert event.is_ongoing is False
+
+
+async def test_violation_survives_a_failed_commit(manager, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "ENABLE_SNAPSHOT_CAPTURE", True)
+    monkeypatch.setattr(settings, "SNAPSHOTS_DIR", tmp_path)
+    commit = session.commit
+
+    async def locked():
+        raise RuntimeError("database is locked")
+
+    image = np.zeros((8, 8, 3), np.uint8)
+    monkeypatch.setattr(session, "commit", locked)
+    with pytest.raises(RuntimeError):
+        await manager.persist_frame_results(frame(1, [person(["mask"])]), image)
+    assert list(tmp_path.iterdir()) == []  # the snapshot of the lost event is not left behind
+    monkeypatch.setattr(session, "commit", commit)
+    assert (await manager.persist_frame_results(frame(2, [person(["mask"])]), image))["created_events"] == 1
+
+    monkeypatch.setattr(session, "commit", locked)
+    with pytest.raises(RuntimeError):
+        await manager.persist_frame_results(frame(3, [person()]), image)
+    monkeypatch.setattr(session, "commit", commit)
+    assert (await manager.persist_frame_results(frame(4, [person()]), image))["closed_events"] == 1
+    [event] = await events(session)
+    assert event.is_ongoing is False
+
+
+async def test_compliance_rate_is_the_share_of_frames_without_a_violation(manager, session):
+    for missing in (["mask"], [], [], []):
+        await manager.persist_frame_results(frame(1, [person(missing)]), None)
+    known = await session.get(Person, "person_1")
+    assert (known.compliance_rate, known.violation_count) == (75.0, 1)
+    await manager.persist_frame_results(
+        frame(5, [person(["mask"], pid="person_2")], merged_persons=[{"from": "person_1", "to": "person_2"}]), None
+    )
+    assert (await session.get(Person, "person_2")).compliance_rate == 60.0
 
 
 async def test_event_of_vanished_track_is_closed_at_last_seen(manager, session):

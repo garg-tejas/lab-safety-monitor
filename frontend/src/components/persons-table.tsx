@@ -102,7 +102,6 @@ export function PersonsTable({ persons, loading = false, onUpdate }: PersonsTabl
             <TableHead className="font-semibold">Person</TableHead>
             <TableHead className="font-semibold">First Seen</TableHead>
             <TableHead className="font-semibold">Last Seen</TableHead>
-            <TableHead className="font-semibold text-center">Events</TableHead>
             <TableHead className="font-semibold text-center">Violations</TableHead>
             <TableHead className="font-semibold">Compliance Rate</TableHead>
             <TableHead className="font-semibold text-center">Actions</TableHead>
@@ -110,7 +109,7 @@ export function PersonsTable({ persons, loading = false, onUpdate }: PersonsTabl
         </TableHeader>
         <TableBody>
           {persons.map((person) => {
-            const complianceColor = getComplianceColor(person.compliance_rate);
+            const rate = person.compliance_rate;
             return (
               <TableRow
                 key={person.id}
@@ -169,11 +168,6 @@ export function PersonsTable({ persons, loading = false, onUpdate }: PersonsTabl
                   </div>
                 </TableCell>
                 <TableCell className="text-center">
-                  <Badge variant="secondary" className="tabular-nums">
-                    {person.total_events}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-center">
                   <Badge
                     variant={person.violation_count > 0 ? "danger-soft" : "success-soft"}
                     className="tabular-nums"
@@ -188,23 +182,24 @@ export function PersonsTable({ persons, loading = false, onUpdate }: PersonsTabl
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <div className="flex items-center gap-3 min-w-[180px]">
-                    <div className="flex-1">
-                      <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all duration-500",
-                            getComplianceProgressColor(person.compliance_rate)
-                          )}
-                          style={{ width: `${person.compliance_rate}%` }}
-                        />
+                  {rate === null ? (
+                    <span className="text-muted-foreground">-</span>
+                  ) : (
+                    <div className="flex items-center gap-3 min-w-[180px]" title="Share of processed frames without a violation">
+                      <div className="flex-1">
+                        <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
+                          <div
+                            className={cn("h-full rounded-full transition-all duration-500", getComplianceProgressColor(rate))}
+                            style={{ width: `${rate}%` }}
+                          />
+                        </div>
                       </div>
+                      <Badge variant={`${getComplianceColor(rate)}-soft`} className="tabular-nums min-w-[60px] justify-center">
+                        <TrendingUp className="w-3 h-3 mr-1" />
+                        {rate.toFixed(1)}%
+                      </Badge>
                     </div>
-                    <Badge variant={`${complianceColor}-soft`} className="tabular-nums min-w-[60px] justify-center">
-                      <TrendingUp className="w-3 h-3 mr-1" />
-                      {person.compliance_rate.toFixed(1)}%
-                    </Badge>
-                  </div>
+                  )}
                 </TableCell>
                 <TableCell className="text-center">
                   {editingId === person.id ? (

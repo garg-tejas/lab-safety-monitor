@@ -11,8 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api, ComplianceEvent } from "@/lib/api";
-import { Clock, User, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Clock, User, AlertTriangle } from "lucide-react";
 
 interface EventsTableProps {
   events: ComplianceEvent[];
@@ -61,25 +60,12 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
           {events.map((event) => (
             <TableRow
               key={event.id}
-              className={cn(
-                "transition-colors hover:bg-muted/50",
-                event.is_violation && "hover:bg-danger/5"
-              )}
+              className="transition-colors hover:bg-danger/5"
             >
               <TableCell>
                 <div className="flex items-center gap-2">
-                  <div
-                    className={cn(
-                      "flex items-center justify-center w-8 h-8 rounded-lg",
-                      event.is_violation ? "bg-danger/10" : "bg-success/10"
-                    )}
-                  >
-                    <Clock
-                      className={cn(
-                        "w-4 h-4",
-                        event.is_violation ? "text-danger" : "text-success"
-                      )}
-                    />
+                  <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-danger/10">
+                    <Clock className="w-4 h-4 text-danger" />
                   </div>
                   <div>
                     <p className="font-medium text-sm">
@@ -104,22 +90,13 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
               <TableCell>
                 <div className="flex flex-col gap-1.5">
                   <Badge
-                    variant={event.is_violation ? "danger" : "success"}
+                    variant="danger"
                     className="w-fit"
                   >
-                    {event.is_violation ? (
-                      <span className="flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3" />
-                        Violation
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" />
-                        Compliant
-                      </span>
-                    )}
+                    <AlertTriangle className="w-3 h-3" />
+                    Violation
                   </Badge>
-                  {event.is_ongoing !== undefined && event.is_violation && (
+                  {event.is_ongoing !== undefined && (
                     <Badge
                       variant={event.is_ongoing ? "warning-soft" : "secondary"}
                       className="text-[10px] w-fit"
@@ -194,14 +171,6 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
                         {formatAction(action)}
                       </Badge>
                     ))}
-                  {/* Show compliant if no violations */}
-                  {event.missing_ppe.length === 0 &&
-                    (!event.action_violations ||
-                      event.action_violations.length === 0) && (
-                      <Badge variant="success-soft" className="text-[10px]">
-                        All Clear
-                      </Badge>
-                    )}
                   {event.has_snapshot && (
                     <a
                       href={api.getSnapshotUrl(event.id)}

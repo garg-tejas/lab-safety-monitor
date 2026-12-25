@@ -29,7 +29,6 @@ export const queryKeys = {
       page?: number;
       pageSize?: number;
       personId?: string;
-      violationsOnly?: boolean;
     }) => ["events", "list", params] as const,
     recentViolations: (limit: number) => ["events", "recent", limit] as const,
   },
@@ -85,7 +84,6 @@ export function useEvents(params: {
   page?: number;
   pageSize?: number;
   personId?: string;
-  violationsOnly?: boolean;
 } = {}) {
   const { isDemoMode } = useDemoMode();
 
@@ -96,14 +94,12 @@ export function useEvents(params: {
         return Promise.resolve(getDemoEvents({
           page: params.page,
           page_size: params.pageSize,
-          violations_only: params.violationsOnly,
         }));
       }
       return api.getEvents({
         page: params.page,
         page_size: params.pageSize,
         person_id: params.personId,
-        violations_only: params.violationsOnly,
       });
     },
   });

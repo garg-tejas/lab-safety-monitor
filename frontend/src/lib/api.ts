@@ -16,8 +16,6 @@ function keyHeader(): Record<string, string> {
 export interface SummaryStats {
   total_events: number;
   today_events: number;
-  total_violations: number;
-  today_violations: number;
   total_persons: number;
   compliance_rate: number;
   last_updated: string;
@@ -32,7 +30,6 @@ export interface ComplianceEvent {
   detected_ppe: string[];
   missing_ppe: string[];
   action_violations?: string[];  // Drinking/Eating violations
-  is_violation: boolean;
   // Event deduplication fields
   start_frame?: number | null;
   end_frame?: number | null;
@@ -49,9 +46,8 @@ export interface Person {
   name: string | null;
   first_seen: string;
   last_seen: string;
-  total_events: number;
   violation_count: number;
-  compliance_rate: number;
+  compliance_rate: number | null; // null until frames were counted for this person
 }
 
 export interface TimelineData {
@@ -140,13 +136,11 @@ class ApiClient {
     page?: number;
     page_size?: number;
     person_id?: string;
-    violations_only?: boolean;
   } = {}): Promise<{ events: ComplianceEvent[]; total: number; page: number; page_size: number }> {
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.page_size) searchParams.set('page_size', params.page_size.toString());
     if (params.person_id) searchParams.set('person_id', params.person_id);
-    if (params.violations_only) searchParams.set('violations_only', 'true');
 
     return this.fetch(`/api/events?${searchParams.toString()}`);
   }
@@ -217,7 +211,7 @@ class ApiClient {
   }
 
   async deleteVideo(filename: string): Promise<{ message: string }> {
-    return this.fetch<{ message: string }>(`/api/stream/videos/${filename}`, {
+    return this.fetch<{ message: string }>(`/api/stream/videos/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
     });
   }
