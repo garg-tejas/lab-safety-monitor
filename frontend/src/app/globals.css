@@ -173,7 +173,7 @@
 .console-feed video,.console-feed img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .console-feed-label { position: absolute; left: 16px; top: 16px; background: #101720e8; border: 1px solid #4c5f74; color: #d3e2ff; padding: 7px 9px; border-radius: 3px; font-family: var(--font-mono); font-size: 9px; display: flex; gap: 7px; align-items: center; }
 .console-feed-empty { text-align: center; max-width: 330px; color: #aab7c5; padding: 35px; }
-.console-feed-empty svg { margin: 0 auto 20px; color: #6d829a; }
+.console-feed-empty > svg { margin: 0 auto 20px; color: #6d829a; }
 .console-feed-empty strong { font-size: 18px; font-weight: 400; color: #e4eaf1; display: block; }
 .console-feed-empty p { font-size: 12px; line-height: 1.7; margin: 10px 0 24px; }
 .console-feed-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; padding: 14px 20px; }
