@@ -110,15 +110,9 @@ class TestTemporalFilterLifecycle:
         assert "gone" not in flt.active_violations and "here" in flt.active_violations
         assert "gone" not in flt.violation_history and "gone" not in flt.clear_counter
 
-    def test_clear_all_resets(self):
-        flt = TemporalFilter()
-        feed(flt, "p", [["mask"], ["mask"]])
-        flt.clear_all()
-        assert not flt.active_violations and not flt._last_seen
-
 
 def start(mgr, person="p", ppe=("mask",), frame=1, src="v"):
-    mgr.register_event("e1", person, src, list(ppe), frame, __import__("datetime").datetime.now())
+    mgr.register_event("e1", person, src, list(ppe), frame)
 
 
 class TestDeduplication:
@@ -156,9 +150,9 @@ class TestDeduplication:
     def test_finalize_video_closes_only_that_video(self):
         mgr = DeduplicationManager()
         start(mgr, src="a")
-        mgr.register_event("e2", "q", "b", ["mask"], 1, __import__("datetime").datetime.now())
+        mgr.register_event("e2", "q", "b", ["mask"], 1)
         assert [e[0] for e in mgr.finalize_video("a")] == ["e1"]
-        assert mgr.get_active_violation("q", "b")
+        assert mgr.active_violations.get(("q", "b"))
 
 
 class TestExpireUnseen:
@@ -169,7 +163,7 @@ class TestExpireUnseen:
         assert mgr.expire_unseen("v", set(), 20, max_idle_frames=30) == []
         expired = mgr.expire_unseen("v", set(), 40, max_idle_frames=30)
         assert expired == [("e1", 5, {"ppe": ["mask"], "actions": []})]
-        assert mgr.get_active_violation("p", "v") is None
+        assert mgr.active_violations.get(("p", "v")) is None
 
     def test_visible_tracks_are_never_expired(self):
         mgr = DeduplicationManager()

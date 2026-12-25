@@ -1,8 +1,4 @@
-"""
-Detector Factory
-
-Factory pattern to create and return the appropriate detector based on configuration.
-"""
+"""Returns the detector selected by the configuration."""
 
 from typing import TYPE_CHECKING, Union
 from ..core.config import settings
@@ -15,12 +11,7 @@ _mock_detector = None
 
 
 def get_detector() -> Union[SAM3Detector, "HybridDetector"]:
-    """
-    Get the appropriate detector based on configuration.
-
-    Returns:
-        Detector instance (HybridDetector or SAM3Detector)
-    """
+    """The detector for DETECTOR_TYPE."""
     detector_type = settings.DETECTOR_TYPE.lower()
 
     if detector_type == "mock" or settings.USE_MOCK_DETECTOR:
@@ -41,7 +32,3 @@ def get_detector() -> Union[SAM3Detector, "HybridDetector"]:
         return get_sam3_detector()
     else:
         raise ValueError(f"Unknown DETECTOR_TYPE: {detector_type}")
-
-
-# Type alias for the detector union
-DetectorType = Union[SAM3Detector, "HybridDetector"]

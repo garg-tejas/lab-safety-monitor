@@ -9,18 +9,13 @@ from sqlalchemy import (
     Integer,
 )
 from sqlalchemy.sql import func
-from uuid import uuid4
 from ..core.database import Base
-
-
-def generate_uuid():
-    return str(uuid4())
 
 
 class ComplianceEvent(Base):
     __tablename__ = "compliance_events"
 
-    id = Column(String, primary_key=True, default=generate_uuid)
+    id = Column(String, primary_key=True)
     person_id = Column(String, ForeignKey("persons.id"), nullable=True)
     track_id = Column(Integer, nullable=True)
     timestamp = Column(DateTime, server_default=func.now())
@@ -32,10 +27,8 @@ class ComplianceEvent(Base):
     missing_ppe = Column(JSON, default=list)  # ["mask"]
     action_violations = Column(JSON, default=list)  # ["drinking", "eating"]
 
-    # Confidence scores
     detection_confidence = Column(JSON, default=dict)
 
-    # Optional snapshot
     snapshot_path = Column(String, nullable=True)
 
     # Event deduplication fields - track violation duration

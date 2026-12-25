@@ -1,13 +1,5 @@
 """
-SAM 3 Detector for PPE Detection (Improved)
-
-Uses Meta's SAM 3 model via Hugging Face Transformers for text-prompted segmentation.
-Supports Promptable Concept Segmentation (PCS) with text prompts.
-
-Improvements:
-- bfloat16 optimization for speed
-- Better batch processing
-- Improved error handling
+SAM 3 PPE detector: text-prompted segmentation (PCS) via Hugging Face Transformers.
 """
 
 import logging
@@ -20,7 +12,7 @@ except ImportError:
     torch = None
 from typing import Dict, Any
 from ..core.config import settings
-from ..core.model_status import ModelUnavailableError, sam3_source
+from ..core.model_status import ModelUnavailableError, cuda_available, sam3_source
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +22,7 @@ class SAM3Detector:
     PPE Detector using SAM 3's text-prompted segmentation via Hugging Face Transformers.
 
     Uses Sam3Model and Sam3Processor for Promptable Concept Segmentation (PCS).
-    Detects: safety goggles, protective helmet, face mask, lab coat
-
-    Improvements:
-    - bfloat16 automatic mixed precision
-    - Better batch processing
-    - Improved logging
+    Detects the people and the PPE_PROMPTS items.
     """
 
     # Text prompts find PPE that is present, so a required item that is not found is missing.
@@ -45,12 +32,11 @@ class SAM3Detector:
         self.mock_mode = mock_mode
         self.model = None
         self.processor = None
-        self.device = "cuda" if torch and torch.cuda.is_available() else "cpu"
+        self.device = "cuda" if cuda_available() else "cpu"
         self.dtype = None if torch is None else torch.bfloat16 if self.device == "cuda" else torch.float32
         self.ppe_prompts = settings.PPE_PROMPTS
         self.confidence_threshold = settings.DETECTION_CONFIDENCE_THRESHOLD
         self._initialized = False
-        self._model_available = False
         self.last_error = None
 
     def initialize(self):
@@ -69,138 +55,37 @@ class SAM3Detector:
 
             self.model = Sam3Model.from_pretrained(**source).to(self.device, dtype=self.dtype)
             self.processor = Sam3Processor.from_pretrained(**source)
-            self._model_available = True
             self._initialized = True
 
             logger.info(f"SAM 3 model loaded successfully on {self.device} with dtype={self.dtype}")
             self.last_error = None
-            print(f"SAM 3 model loaded successfully! Device: {self.device}, dtype: {self.dtype}")
         except Exception as e:
             logger.error(f"Failed to load SAM 3 model: {e}")
             self.model = self.processor = None
-            self._model_available = False
             self._initialized = False
             self.last_error = "SAM3 unavailable. Check Transformers dependencies, model access, and weights. No detections were produced."
             raise ModelUnavailableError(self.last_error) from e
 
     def detect(self, frame: np.ndarray) -> Dict[str, Any]:
-        """
-        Detect PPE items in a frame using text-prompted segmentation.
-
-        Args:
-            frame: BGR numpy array from OpenCV
-
-        Returns:
-            Dict with detected PPE items, their masks, boxes, and scores
-        """
+        """Persons and PPE in a BGR frame, with masks."""
         if self.mock_mode:
             return self._mock_detect(frame)
         if not self._initialized:
             self.initialize()
-        if not self._model_available or self.model is None:
-            raise ModelUnavailableError(self.last_error or "SAM3 model is unavailable; no detections were produced.")
 
         from PIL import Image
 
-        # Convert BGR to RGB PIL Image
-        if isinstance(frame, np.ndarray):
-            frame_rgb = frame[:, :, ::-1].copy()  # BGR to RGB (copy to avoid negative stride)
-            image = Image.fromarray(frame_rgb).convert("RGB")
-        else:
-            image = frame.convert("RGB") if hasattr(frame, "convert") else frame
+        image = Image.fromarray(frame[:, :, ::-1].copy())
 
         results = {
             "persons": [],
             "ppe_detections": {},
-            "frame_shape": frame.shape[:2]
-            if isinstance(frame, np.ndarray)
-            else image.size[::-1],
         }
 
         try:
-            # Detect persons using text prompt with bfloat16
-            inputs = self.processor(images=image, text="person", return_tensors="pt").to(self.device)
-
-            with torch.inference_mode():
-                with torch.autocast(self.device, dtype=self.dtype):
-                    outputs = self.model(**inputs)
-
-            # Post-process person results
-            person_results = self.processor.post_process_instance_segmentation(
-                outputs,
-                threshold=self.confidence_threshold,
-                mask_threshold=0.5,
-                target_sizes=inputs.get("original_sizes").tolist()
-            )[0]
-
-            person_masks = person_results.get("masks", [])
-            person_boxes = person_results.get("boxes", [])
-            person_scores = person_results.get("scores", [])
-
-            # Store person detections
-            for i, (mask, box, score) in enumerate(
-                zip(person_masks, person_boxes, person_scores)
-            ):
-                if score >= self.confidence_threshold:
-                    # Convert mask to numpy if it's a tensor
-                    mask_np = mask.cpu().numpy() if hasattr(mask, "cpu") else mask
-                    if isinstance(mask_np, np.ndarray) and mask_np.ndim == 3:
-                        mask_np = mask_np[0]  # Remove batch dimension if present
-                    
-                    # Convert box to list if it's a tensor
-                    box_list = box.tolist() if hasattr(box, "tolist") else box
-
-                    results["persons"].append(
-                        {
-                            "id": i,
-                            "mask": mask_np.astype(np.uint8) if isinstance(mask_np, np.ndarray) else mask_np,
-                            "box": box_list,
-                            "score": float(score),
-                        }
-                    )
-
-            # Detect each PPE type using text prompts with bfloat16
+            results["persons"] = self._segment(image, "person")
             for ppe_type in self.ppe_prompts:
-                inputs = self.processor(
-                    images=image, text=ppe_type, return_tensors="pt"
-                ).to(self.device)
-
-                with torch.inference_mode():
-                    with torch.autocast(self.device, dtype=self.dtype):
-                        outputs = self.model(**inputs)
-
-                # Post-process PPE results
-                ppe_results = self.processor.post_process_instance_segmentation(
-                    outputs,
-                    threshold=self.confidence_threshold,
-                    mask_threshold=0.5,
-                    target_sizes=inputs.get("original_sizes").tolist()
-                )[0]
-
-                masks = ppe_results.get("masks", [])
-                boxes = ppe_results.get("boxes", [])
-                scores = ppe_results.get("scores", [])
-
-                detections = []
-                for mask, box, score in zip(masks, boxes, scores):
-                    if score >= self.confidence_threshold:
-                        # Convert mask to numpy if it's a tensor
-                        mask_np = mask.cpu().numpy() if hasattr(mask, "cpu") else mask
-                        if isinstance(mask_np, np.ndarray) and mask_np.ndim == 3:
-                            mask_np = mask_np[0]  # Remove batch dimension if present
-                        
-                        # Convert box to list if it's a tensor
-                        box_list = box.tolist() if hasattr(box, "tolist") else box
-
-                        detections.append(
-                            {
-                                "mask": mask_np.astype(np.uint8) if isinstance(mask_np, np.ndarray) else mask_np,
-                                "box": box_list,
-                                "score": float(score),
-                            }
-                        )
-
-                results["ppe_detections"][ppe_type] = detections
+                results["ppe_detections"][ppe_type] = self._segment(image, ppe_type)
 
         except Exception as e:
             logger.error(f"SAM 3 detection error: {e}")
@@ -209,10 +94,25 @@ class SAM3Detector:
 
         return results
 
-    def _mock_detect(self, frame: np.ndarray) -> Dict[str, Any]:
-        """Mock detection for development without SAM 3."""
-        h, w = frame.shape[:2] if isinstance(frame, np.ndarray) else (480, 640)
+    def _segment(self, image, text: str):
+        inputs = self.processor(images=image, text=text, return_tensors="pt").to(self.device)
 
+        with torch.inference_mode():
+            with torch.autocast(self.device, dtype=self.dtype):
+                outputs = self.model(**inputs)
+
+        found = self.processor.post_process_instance_segmentation(
+            outputs,
+            threshold=self.confidence_threshold,
+            mask_threshold=0.5,
+            target_sizes=inputs.get("original_sizes").tolist()
+        )[0]
+        return [
+            {"mask": mask.cpu().numpy().astype(np.uint8), "box": box.tolist(), "score": float(score)}
+            for mask, box, score in zip(found["masks"], found["boxes"], found["scores"])
+        ]
+
+    def _mock_detect(self, frame: np.ndarray) -> Dict[str, Any]:
         return {
             "inference_mode": "mock",
             "simulated": True,
@@ -221,12 +121,9 @@ class SAM3Detector:
             ],
             "ppe_detections": {
                 "safety goggles": [],
-                "protective helmet": [],
                 "face mask": [],
                 "lab coat": [{"box": [100, 100, 300, 400], "score": 0.8, "mask": None}],
-                "safety shoes": [],
             },
-            "frame_shape": (h, w),
         }
 
 

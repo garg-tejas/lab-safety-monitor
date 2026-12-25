@@ -44,8 +44,10 @@ class AvailabilityTests(unittest.TestCase):
     def setUp(self):
         self.settings = SimpleNamespace(
             PPE_PROMPTS=["lab coat"], DETECTION_CONFIDENCE_THRESHOLD=0.5,
-            REQUIRED_PPE=[], USE_MOCK_DETECTOR=False, ENABLE_FACE_RECOGNITION=False, MULTI_SCALE_ENABLED=False,
-            SAM3_MODEL_ID="x", SAM3_MODEL_PATH=None, HF_TOKEN=None, DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
+            REQUIRED_PPE=[], VIOLATION_CONFIDENCE_THRESHOLD=0.3, USE_MOCK_DETECTOR=False, ENABLE_FACE_RECOGNITION=False,
+            MULTI_SCALE_ENABLED=False, MULTI_SCALE_FACTORS=[1.0], MULTI_SCALE_NMS_THRESHOLD=0.5,
+            SAM3_MODEL_ID="x", SAM3_MODEL_PATH=None, HF_TOKEN=None,
+            DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
         )
         self.fake_torch = module("torch", cuda=SimpleNamespace(is_available=lambda: False), float32="float32")
         self.patch = patch.dict(sys.modules, {
@@ -104,6 +106,7 @@ class AvailabilityTests(unittest.TestCase):
         self.assertTrue(recognizer.detect_faces(self.frame)[0]["simulated"])
 
     def test_yolo_missing_weights_and_runtime_error_fail_closed(self):
+        load("app.ml.tracker", "ml/tracker.py")
         detector = load("app.ml.yolov11_detector", "ml/yolov11_detector.py").YOLOv11Detector()
         with self.assertRaisesRegex(self.error, "not configured"):
             detector.initialize()

@@ -5,7 +5,6 @@ temporal state, frame count) lives in a per-source `SourceState`. A live feed an
 job can therefore run at the same time without touching each other's state.
 """
 
-import logging
 import time
 from datetime import datetime
 from threading import Lock
@@ -22,8 +21,6 @@ from .detector_factory import get_detector
 from .mask_utils import draw_frame_info, draw_person_with_ppe
 from .temporal_filter import build_temporal_filter
 from .tracker import PersonTracker
-
-logger = logging.getLogger(__name__)
 
 
 class SourceState:
@@ -147,17 +144,6 @@ class DetectionPipeline:
             "simulated": simulated,
             "persons": persons,
             "merged_persons": merged,
-            "violations": [
-                {
-                    "person_id": p["person_id"],
-                    "track_id": p["track_id"],
-                    "missing_ppe": p["stable_missing_ppe"],
-                    "actions": p["stable_actions"],
-                    "box": p["box"],
-                }
-                for p in persons
-                if p["stable_violation"]
-            ],
         }
         result["annotated_frame"] = self.annotate(frame, result)
         return result
@@ -177,7 +163,6 @@ class DetectionPipeline:
             )
         # A tentative track may be a detector ghost, so it cannot raise a violation yet.
         stable = filtered["is_violation"] and person["track_state"] == "confirmed"
-        person["fused_confidence"] = filtered.get("fused_confidence", {})
         person["stable_violation"] = stable
         person["stable_missing_ppe"] = filtered["stable_missing_ppe"] if stable else []
         person["stable_actions"] = filtered["stable_actions"] if stable else []

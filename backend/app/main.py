@@ -8,14 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 def configure_logging() -> None:
-    """
-    Set up logging for the application.
-
-    Strategy:
-    - Root logger: WARNING (keeps third-party noise quiet)
-    - app.*        : INFO  (our own code is fully visible)
-    - uvicorn.*    : leave at their own defaults
-    """
+    """Third-party loggers at WARNING, our own at INFO."""
     fmt = "%(asctime)s  %(levelname)-8s  %(name)s: %(message)s"
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter(fmt, datefmt="%H:%M:%S"))
@@ -26,7 +19,6 @@ def configure_logging() -> None:
     if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
         root.addHandler(handler)
 
-    # Our application code — fully visible
     logging.getLogger("app").setLevel(logging.INFO)
 
 
@@ -52,12 +44,10 @@ from .services.person_service import PersonService
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
-    # Startup
     print(f"Starting {settings.APP_NAME}...")
     await init_db()
     print("Database initialized")
 
-    # Ensure directories exist
     settings.VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
     settings.WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
     settings.SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -73,7 +63,6 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Shutdown
     print("Shutting down...")
 
 

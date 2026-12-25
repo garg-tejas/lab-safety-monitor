@@ -2,12 +2,7 @@ from typing import Optional
 
 from sqlalchemy import Column, String, DateTime, Integer, LargeBinary
 from sqlalchemy.sql import func
-from uuid import uuid4
 from ..core.database import Base
-
-
-def generate_uuid():
-    return str(uuid4())
 
 
 class Person(Base):
@@ -15,10 +10,9 @@ class Person(Base):
 
     __tablename__ = "persons"
 
-    id = Column(String, primary_key=True, default=generate_uuid)
+    id = Column(String, primary_key=True)
     name = Column(String, nullable=True)
     face_embedding = Column(LargeBinary, nullable=True)  # 512 float32 values, see FaceRecognizer
-    thumbnail = Column(LargeBinary, nullable=True)
     first_seen = Column(DateTime, server_default=func.now())
     last_seen = Column(DateTime, server_default=func.now())
     violation_count = Column(Integer, default=0)

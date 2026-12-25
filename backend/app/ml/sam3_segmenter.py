@@ -100,7 +100,6 @@ _sam3_segmenter: Optional[SAM3Segmenter] = None
 
 
 def get_sam3_segmenter() -> SAM3Segmenter:
-    """Return the module-level singleton SAM3Segmenter instance."""
     global _sam3_segmenter
     if _sam3_segmenter is None:
         _sam3_segmenter = SAM3Segmenter()

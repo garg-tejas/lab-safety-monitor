@@ -57,10 +57,7 @@ class StreamProcessor:
             self.worker_thread.join(timeout=30)
 
     def _run_async(self, coroutine) -> None:
-        if self.loop is None:
-            asyncio.run(coroutine)
-        else:
-            asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout=30)
+        asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout=30)
 
     def _processing_worker(self) -> None:
         while self.running:

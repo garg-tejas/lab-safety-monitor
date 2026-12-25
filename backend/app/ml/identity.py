@@ -93,7 +93,7 @@ class IdentityResolver:
         track_id, own_id = person["track_id"], person["person_id"]
         embedding = np.mean(state.face_samples.pop(track_id), axis=0)
         with self._lock:
-            match, _ = self.gallery.find_match(embedding)
+            match = self.gallery.find_match(embedding)
             if match in state.identities.values():
                 return []  # that person is already in this scene, so the match is wrong: sample again
             person_id = match or own_id

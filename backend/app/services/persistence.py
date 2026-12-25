@@ -108,7 +108,6 @@ class PersistenceManager:
                 action_violations=actions,
                 detection_confidence=person.get("detection_confidence"),
                 snapshot_path=snapshot_path,
-                start_frame=frame_number,
                 start_seconds=result.get("video_time"),
             )
             self.dedup_manager.register_event(
@@ -117,7 +116,6 @@ class PersistenceManager:
                 video_source=source,
                 missing_ppe=violations,
                 frame_number=frame_number,
-                timestamp=timestamp,
             )
             await self.person_service.count_violation(person_id)
             created.append(self._alert(event_id, person_id, missing_ppe, actions, timestamp))

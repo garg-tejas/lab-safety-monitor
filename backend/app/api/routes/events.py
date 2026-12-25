@@ -8,7 +8,7 @@ from typing import List, Optional
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
-from ..deps import get_database
+from ...core.database import get_db
 from ...models.event import ComplianceEvent
 
 
@@ -51,12 +51,11 @@ async def get_events(
     person_id: Optional[str] = None,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
-    db: AsyncSession = Depends(get_database),
+    db: AsyncSession = Depends(get_db),
 ):
     """Get paginated list of compliance events."""
     query = select(ComplianceEvent)
 
-    # Apply filters
     if person_id:
         query = query.where(ComplianceEvent.person_id == person_id)
     if start_date:
@@ -64,11 +63,9 @@ async def get_events(
     if end_date:
         query = query.where(ComplianceEvent.timestamp <= end_date)
 
-    # Get total count
     count_query = select(func.count()).select_from(query.subquery())
     total = await db.scalar(count_query) or 0
 
-    # Apply pagination and ordering
     query = query.order_by(desc(ComplianceEvent.timestamp))
     query = query.offset((page - 1) * page_size).limit(page_size)
 
@@ -84,11 +81,9 @@ async def get_events(
 
 
 @router.get("/{event_id}", response_model=EventResponse)
-async def get_event(event_id: str, db: AsyncSession = Depends(get_database)):
+async def get_event(event_id: str, db: AsyncSession = Depends(get_db)):
     """Get a single event by ID."""
-    query = select(ComplianceEvent).where(ComplianceEvent.id == event_id)
-    result = await db.execute(query)
-    event = result.scalar_one_or_none()
+    event = await db.get(ComplianceEvent, event_id)
 
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -97,7 +92,7 @@ async def get_event(event_id: str, db: AsyncSession = Depends(get_database)):
 
 
 @router.get("/{event_id}/snapshot")
-async def get_event_snapshot(event_id: str, db: AsyncSession = Depends(get_database)):
+async def get_event_snapshot(event_id: str, db: AsyncSession = Depends(get_db)):
     """The annotated frame saved when the event started."""
     event = await db.get(ComplianceEvent, event_id)
     if event is None or not event.has_snapshot or not Path(event.snapshot_path).is_file():
@@ -107,7 +102,7 @@ async def get_event_snapshot(event_id: str, db: AsyncSession = Depends(get_datab
 
 @router.get("/recent/violations")
 async def get_recent_violations(
-    limit: int = Query(10, ge=1, le=50), db: AsyncSession = Depends(get_database)
+    limit: int = Query(10, ge=1, le=50), db: AsyncSession = Depends(get_db)
 ):
     """Get recent violation events."""
     query = (

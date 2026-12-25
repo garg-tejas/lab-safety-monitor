@@ -108,7 +108,6 @@ def associate(
                 person["ppe_detections"].append(
                     {
                         "label": name,
-                        "display_name": name,
                         "box": detection["box"],
                         "score": score,
                         "is_violation": is_violation,
@@ -125,7 +124,6 @@ def associate(
             person["ppe_detections"].append(
                 {
                     "label": name,
-                    "display_name": name,
                     "caption": f"Action: {name}",
                     "box": action["box"],
                     "score": score,

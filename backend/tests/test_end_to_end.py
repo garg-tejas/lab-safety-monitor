@@ -93,7 +93,7 @@ def scripted(monkeypatch, app_db):
 
 def test_video_that_ends_during_a_violation(client, tmp_path):
     job = process(client, tmp_path)
-    assert (job["status"], job["unique_events"], job["persons_count"]) == ("completed", 1, 1)
+    assert (job["status"], job["violations_count"], job["persons_count"]) == ("completed", 1, 1)
 
     listing = client.get("/api/events")
     assert listing.status_code == 200
@@ -140,7 +140,7 @@ def test_reprocessing_starts_clean_and_people_are_not_merged_across_runs(client,
 ])
 def test_one_frame_errors(client, tmp_path, monkeypatch, script, expected):
     install(monkeypatch, script)
-    assert process(client, tmp_path)["unique_events"] == expected
+    assert process(client, tmp_path)["violations_count"] == expected
 
 
 def test_new_events_are_pushed_over_the_websocket(client, tmp_path):
@@ -159,7 +159,7 @@ def test_sources_do_not_share_state(monkeypatch):
         own = results[offset::2]
         assert [r["frame_number"] for r in own] == [1, 2, 3, 4, 5]
         assert [r["persons"][0]["track_id"] for r in own] == [1] * 5
-        assert [bool(r["violations"]) for r in own] == [False, False, True, True, True]
+        assert [r["persons"][0]["stable_violation"] for r in own] == [False, False, True, True, True]
 
 
 def test_concurrent_sources_never_call_the_models_at_once(monkeypatch):
@@ -269,20 +269,17 @@ async def test_camera_closes_when_the_client_left_before_the_first_frame(app_db,
     assert camera.released
 
 
-async def test_camera_that_cannot_open_is_reported(monkeypatch):
-    class Closed(FakeCamera):
-        def isOpened(self):
-            return False
+class Closed(FakeCamera):
+    def isOpened(self):
+        return False
 
+
+async def test_camera_that_cannot_open_is_reported(monkeypatch):
     session = LiveSession(Closed)
     assert not await asyncio.to_thread(session.acquire, install(monkeypatch), None, 3, 2)
     assert not session.running
 
 
 def test_live_feed_returns_503_without_a_camera(client, monkeypatch):
-    class Closed(FakeCamera):
-        def isOpened(self):
-            return False
-
     monkeypatch.setattr(stream, "live_session", LiveSession(Closed))
     assert client.get("/api/stream/live/feed").status_code == 503

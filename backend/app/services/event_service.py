@@ -3,7 +3,6 @@ from datetime import datetime
 from uuid import uuid4
 
 import cv2
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.event import ComplianceEvent
@@ -26,7 +25,6 @@ class EventService:
         missing_ppe: List[str],
         detection_confidence: Optional[dict] = None,
         snapshot_path: Optional[str] = None,
-        start_frame: Optional[int] = None,
         action_violations: Optional[List[str]] = None,
         event_id: Optional[str] = None,
         start_seconds: Optional[float] = None,
@@ -45,7 +43,7 @@ class EventService:
             action_violations=action_violations or [],
             detection_confidence=detection_confidence or {},
             snapshot_path=snapshot_path,
-            start_frame=start_frame or frame_number,
+            start_frame=frame_number,
             is_ongoing=True,
             duration_frames=1,
         )
@@ -62,42 +60,23 @@ class EventService:
         final_actions: Optional[List[str]] = None,
         end_seconds: Optional[float] = None,
     ) -> Optional[ComplianceEvent]:
-        """
-        Close an ongoing event when the violation ends.
-
-        Updates the event with end_frame, end_timestamp, duration,
-        and optionally updates the missing_ppe list with the accumulated union.
-        """
-        result = await self.session.execute(
-            select(ComplianceEvent).where(ComplianceEvent.id == event_id)
-        )
-        event = result.scalar_one_or_none()
+        """Close an ongoing event when the violation ends."""
+        event = await self.session.get(ComplianceEvent, event_id)
 
         if event:
             event.end_frame = end_frame
             event.end_timestamp = end_timestamp
             event.is_ongoing = False
 
-            # Update missing_ppe with the full accumulated set if provided
             if final_missing_ppe:
                 event.missing_ppe = final_missing_ppe
             if final_actions:
                 event.action_violations = final_actions
             event.end_seconds = end_seconds
 
-            if event.start_frame is not None:
-                event.duration_frames = end_frame - event.start_frame + 1
-            else:
-                event.duration_frames = end_frame - event.frame_number + 1
+            event.duration_frames = end_frame - event.start_frame + 1
 
         return event
-
-    async def get_event(self, event_id: str) -> Optional[ComplianceEvent]:
-        """Get an event by ID."""
-        result = await self.session.execute(
-            select(ComplianceEvent).where(ComplianceEvent.id == event_id)
-        )
-        return result.scalar_one_or_none()
 
     async def save_snapshot(
         self, frame, snapshots_dir, filename: str, quality: int = 85

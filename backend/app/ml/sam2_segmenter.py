@@ -2,10 +2,10 @@
 
 import contextlib
 import logging
+from pathlib import Path
+from typing import Any, List, Optional, Sequence
 
 import numpy as np
-from typing import Any, List, Optional, Sequence
-from pathlib import Path
 
 try:
     import torch
@@ -13,12 +13,12 @@ except ImportError:
     torch = None
 
 from ..core.config import settings
+from ..core.model_status import cuda_available
 from .sam3_segmenter import mask_or_none
 
 logger = logging.getLogger(__name__)
 
 
-# SAM2 model configuration mapping
 SAM2_CONFIG_MAP = {
     "sam2.1_hiera_tiny": "configs/sam2.1/sam2.1_hiera_t.yaml",
     "sam2.1_hiera_small": "configs/sam2.1/sam2.1_hiera_s.yaml",
@@ -38,17 +38,10 @@ class SAM2Segmenter:
         self.model: Optional[Any] = None
         self.predictor: Optional[Any] = None
         self._initialized = False
-        self.device = "cuda" if self._cuda_available() else "cpu"
+        self.device = "cuda" if cuda_available() else "cpu"
         self.dtype = torch.bfloat16 if self.device == "cuda" and torch is not None else None
 
-    def _cuda_available(self) -> bool:
-        """Check if CUDA is available."""
-        if torch is None:
-            return False
-        return torch.cuda.is_available()
-
     def initialize(self) -> None:
-        """Initialize SAM 2 model."""
         if self._initialized:
             return
 
@@ -57,7 +50,6 @@ class SAM2Segmenter:
                 "PyTorch is required for SAM2. Install with: pip install torch"
             )
 
-        # Try to import SAM2
         try:
             from sam2.build_sam import build_sam2
             from sam2.sam2_image_predictor import SAM2ImagePredictor
@@ -66,12 +58,7 @@ class SAM2Segmenter:
                 "SAM2 is required. Install with: pip install git+https://github.com/facebookresearch/sam2.git"
             )
 
-        model_type = getattr(settings, "SAM2_MODEL_TYPE", "sam2.1_hiera_base_plus")
-        model_path = getattr(settings, "SAM2_MODEL_PATH", None)
-
-        if model_path is None:
-            model_path = settings.WEIGHTS_DIR / "sam2" / "sam2.1_hiera_base_plus.pt"
-
+        model_type, model_path = settings.SAM2_MODEL_TYPE, settings.SAM2_MODEL_PATH
         config_name = SAM2_CONFIG_MAP[model_type]
 
         if not Path(model_path).exists():
@@ -82,15 +69,11 @@ class SAM2Segmenter:
                 f'  wget https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt -O "{model_path}"'
             )
 
-        print(f"Loading SAM2 model: {model_type} from {model_path}")
-        print(f"Using config: {config_name}")
-
         self.model = build_sam2(config_name, str(model_path), device=self.device)
         self.predictor = SAM2ImagePredictor(self.model)
 
         self._initialized = True
         logger.info(f"SAM2Segmenter initialized on {self.device} with dtype={self.dtype}")
-        print(f"SAM2Segmenter initialized on {self.device}")
 
     def segment_boxes(self, frame: np.ndarray, boxes: List[Sequence[float]]) -> List[Optional[np.ndarray]]:
         """One [H, W] uint8 mask per xyxy box, or None where the mask is too sparse to trust."""
@@ -115,7 +98,6 @@ _sam2_segmenter: Optional[SAM2Segmenter] = None
 
 
 def get_sam2_segmenter() -> SAM2Segmenter:
-    """Get singleton SAM2Segmenter instance."""
     global _sam2_segmenter
     if _sam2_segmenter is None:
         _sam2_segmenter = SAM2Segmenter()

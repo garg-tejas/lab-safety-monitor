@@ -16,7 +16,6 @@ import argparse
 import json
 import random
 import statistics
-from datetime import datetime
 from pathlib import Path
 
 from app.core.config import Settings
@@ -114,7 +113,7 @@ def detect_events(confidences, options, clip):
         if ended:
             close(frame - 1)
         if create:
-            dedup.register_event(f"{clip}-{frame}", "p", clip, result["stable_missing_ppe"], frame, datetime.now())
+            dedup.register_event(f"{clip}-{frame}", "p", clip, result["stable_missing_ppe"], frame)
             open_event = frame
     for _, last_frame, _ in dedup.finalize_video(clip):
         close(last_frame)

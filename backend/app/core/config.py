@@ -9,8 +9,6 @@ from pydantic_settings import BaseSettings, NoDecode
 
 
 class Settings(BaseSettings):
-    """Application settings with environment variable support."""
-
     # App settings
     APP_NAME: str = "Lab Safety"
     DEBUG: bool = False
@@ -65,18 +63,16 @@ class Settings(BaseSettings):
     FRAME_SAMPLE_RATE: int = 10
     TRACK_IDLE_FRAMES: int = Field(default=30, ge=1)  # frames before a vanished track's event is closed
     TRACK_MIN_HITS: int = Field(default=3, ge=1)  # detections before a track can raise a violation
+    TEMPORAL_BUFFER_SIZE: int = 3
+    TEMPORAL_VIOLATION_MIN_FRAMES: int = 2
+    TEMPORAL_VIOLATION_MIN_FRAMES_CLEAR: int = 3  # frames without violation to clear (hysteresis)
+    TEMPORAL_FUSION_STRATEGY: str = Field(default="ema")
+    TEMPORAL_EMA_ALPHA: float = Field(default=0.7)
+    TEMPORAL_CONFIDENCE_THRESHOLD: float = Field(default=0.4)
 
     # Uploads and jobs
     MAX_UPLOAD_MB: int = Field(default=500, ge=1)
     MAX_RETAINED_JOBS: int = Field(default=100, ge=1)
-    TEMPORAL_BUFFER_SIZE: int = 3
-    TEMPORAL_VIOLATION_MIN_FRAMES: int = 2
-    TEMPORAL_VIOLATION_MIN_FRAMES_CLEAR: int = (
-        3  # Frames without violation to clear (hysteresis)
-    )
-    TEMPORAL_FUSION_STRATEGY: str = Field(default="ema")
-    TEMPORAL_EMA_ALPHA: float = Field(default=0.7)
-    TEMPORAL_CONFIDENCE_THRESHOLD: float = Field(default=0.4)
 
     # Live stream settings
     LIVE_STREAM_DISPLAY_FPS: int = Field(default=30)  # Display frame rate
@@ -118,7 +114,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def set_derived_paths(self):
-        """Set derived paths after initialization."""
         if self.WEIGHTS_DIR is None:
             object.__setattr__(self, "WEIGHTS_DIR", self.BASE_DIR / "weights")
 
@@ -135,26 +130,16 @@ class Settings(BaseSettings):
             object.__setattr__(self, "PROCESSED_DIR", self.DATA_DIR / "processed")
 
         if self.SAM2_MODEL_PATH is None:
-            object.__setattr__(
-                self,
-                "SAM2_MODEL_PATH",
-                self.WEIGHTS_DIR / "sam2" / f"{self.SAM2_MODEL_TYPE}.pt",
-            )
+            self.SAM2_MODEL_PATH = self.WEIGHTS_DIR / "sam2" / f"{self.SAM2_MODEL_TYPE}.pt"
 
         if self.SAM3_MODEL_PATH is None:
-            object.__setattr__(self, "SAM3_MODEL_PATH", self.WEIGHTS_DIR / "sam3")
+            self.SAM3_MODEL_PATH = self.WEIGHTS_DIR / "sam3"
 
         # Set YOLOv11 model path (prefer .pt over .onnx)
         if self.YOLOV11_MODEL_PATH is None:
             pt_path = self.WEIGHTS_DIR / "ppe_detector" / "best.pt"
-            onnx_path = self.WEIGHTS_DIR / "ppe_detector" / "best.onnx"
-
-            if pt_path.exists():
-                object.__setattr__(self, "YOLOV11_MODEL_PATH", pt_path)
-            elif onnx_path.exists():
-                object.__setattr__(self, "YOLOV11_MODEL_PATH", onnx_path)
-            else:
-                object.__setattr__(self, "YOLOV11_MODEL_PATH", pt_path)
+            onnx_path = pt_path.with_suffix(".onnx")
+            self.YOLOV11_MODEL_PATH = onnx_path if onnx_path.exists() and not pt_path.exists() else pt_path
 
         return self
 

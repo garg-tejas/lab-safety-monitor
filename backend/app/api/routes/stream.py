@@ -63,7 +63,6 @@ class VideoProcessingManager:
             "processed_frames": 0,
             "violations_count": 0,
             "persons_count": 0,
-            "unique_events": 0,  # Deduplicated event count
             "error": None,
             "output_video": None,  # File name in PROCESSED_DIR
         }
@@ -89,6 +88,25 @@ processing_manager = VideoProcessingManager()
 def _output_path(job: Dict[str, Any]) -> Optional[Path]:
     path = settings.PROCESSED_DIR / job["output_video"] if job.get("output_video") else None
     return path if path and path.exists() else None
+
+
+def _completed_output(job_id: str) -> Path:
+    job = processing_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+
+    if job["status"] != "completed":
+        raise HTTPException(
+            status_code=400, detail=f"Job not completed. Status: {job['status']}"
+        )
+
+    output_video = _output_path(job)
+    if output_video is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Processed video not found. It may have been deleted.",
+        )
+    return output_video
 
 
 @router.post("/upload")
@@ -144,10 +162,8 @@ async def start_video_processing(
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Video not found: {request.video_path}")
 
-    # Create processing job
     job_id = processing_manager.create_job(path.name)
 
-    # Start background processing
     background_tasks.add_task(process_video_task, job_id, str(path))
 
     return {
@@ -210,7 +226,6 @@ async def _run_job(job_id: str, video_path: str):
 
     cap.release()
 
-    # Setup output video writer for annotated frames
     output_dir = settings.PROCESSED_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -261,7 +276,6 @@ async def _run_job(job_id: str, video_path: str):
                         processed_frames=processed_count,
                         progress=min(progress, 99),
                         violations_count=total_unique_events,
-                        unique_events=total_unique_events,
                         persons_count=len(unique_persons),
                     )
             finally:
@@ -285,8 +299,6 @@ async def _run_job(job_id: str, video_path: str):
         job_id,
         status="completed",
         progress=100,
-        violations_count=total_unique_events,
-        unique_events=total_unique_events,
         output_video=output_path.name if output_path.exists() else None,
     )
 
@@ -343,18 +355,6 @@ async def delete_video(filename: str):
     return {"message": f"Deleted {filename}"}
 
 
-@router.get("/status")
-async def get_processing_status():
-    """Get overall processing status."""
-    active_jobs = [
-        j for j in processing_manager.list_jobs() if j["status"] == "processing"
-    ]
-    return {
-        "active_jobs": len(active_jobs),
-        "total_jobs": len(processing_manager.jobs),
-    }
-
-
 @router.get("/processed/list")
 async def list_processed_videos():
     """List all processed/annotated videos."""
@@ -381,21 +381,7 @@ async def get_processed_video(job_id: str):
 
     Returns the video file with bounding boxes and detection overlays.
     """
-    job = processing_manager.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-
-    if job["status"] != "completed":
-        raise HTTPException(
-            status_code=400, detail=f"Job not completed. Status: {job['status']}"
-        )
-
-    output_video = _output_path(job)
-    if output_video is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Processed video not found. It may have been deleted.",
-        )
+    output_video = _completed_output(job_id)
 
     return FileResponse(
         output_video, media_type="video/mp4", filename=output_video.name
@@ -409,18 +395,7 @@ async def stream_processed_video(job_id: str):
 
     This is useful for displaying the processed video frame-by-frame in the browser.
     """
-    job = processing_manager.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-
-    if job["status"] != "completed":
-        raise HTTPException(
-            status_code=400, detail=f"Job not completed. Status: {job['status']}"
-        )
-
-    output_video = _output_path(job)
-    if output_video is None:
-        raise HTTPException(status_code=404, detail="Processed video not found.")
+    output_video = _completed_output(job_id)
 
     def next_jpeg(cap) -> Optional[bytes]:
         ok, frame = cap.read()
@@ -448,22 +423,6 @@ async def stream_processed_video(job_id: str):
     return StreamingResponse(
         generate_frames(), media_type="multipart/x-mixed-replace; boundary=frame"
     )
-
-
-@router.delete("/processed/{job_id}")
-async def delete_processed_video(job_id: str):
-    """Delete a processed video."""
-    job = processing_manager.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-
-    output_video = _output_path(job)
-    if output_video:
-        output_video.unlink()
-        processing_manager.update_job(job_id, output_video=None)
-        return {"message": f"Deleted processed video for job {job_id}"}
-
-    return {"message": "No processed video to delete"}
 
 
 @router.get("/live/feed")

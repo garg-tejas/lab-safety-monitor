@@ -82,7 +82,6 @@ class HybridDetector:
             "ppe_detections": ppe["ppe_detections"],
             "violation_detections": ppe["violation_detections"],
             "action_violations": ppe["action_violations"],
-            "frame_shape": frame.shape[:2],
         }
         if self.segmenter is not None and persons:
             self._add_masks(frame, result)
@@ -110,7 +109,6 @@ _hybrid_detector: Optional[HybridDetector] = None
 
 
 def get_hybrid_detector(use_masks: bool = True) -> HybridDetector:
-    """Get singleton HybridDetector instance."""
     global _hybrid_detector
     if _hybrid_detector is None:
         _hybrid_detector = HybridDetector(use_masks)

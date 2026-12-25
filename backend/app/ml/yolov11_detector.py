@@ -15,6 +15,7 @@ from typing import Dict, List, Any, Tuple
 from pathlib import Path
 from ..core.config import settings
 from ..core.model_status import ModelUnavailableError
+from .tracker import iou_matrix
 
 logger = logging.getLogger(__name__)
 
@@ -39,32 +40,16 @@ class YOLOv11Detector:
         self.model_type = None
         self.class_map: Dict[int, Tuple[str, str]] = {}
         self.base_size = 640
-        self.device = "cuda" if self._check_cuda() else "cpu"
         self.confidence_threshold = settings.DETECTION_CONFIDENCE_THRESHOLD
-        self.violation_threshold = getattr(
-            settings, "VIOLATION_CONFIDENCE_THRESHOLD", 0.3
-        )
+        self.violation_threshold = settings.VIOLATION_CONFIDENCE_THRESHOLD
         self._initialized = False
         self.last_error = None
 
         self.multi_scale_enabled = settings.MULTI_SCALE_ENABLED
-        self.multi_scale_factors = getattr(
-            settings, "MULTI_SCALE_FACTORS", [1.0, 1.5, 2.0]
-        )
-        self.multi_scale_nms_threshold = getattr(
-            settings, "MULTI_SCALE_NMS_THRESHOLD", 0.5
-        )
-
-    def _check_cuda(self) -> bool:
-        try:
-            import torch
-
-            return torch.cuda.is_available()
-        except ImportError:
-            return False
+        self.multi_scale_factors = settings.MULTI_SCALE_FACTORS
+        self.multi_scale_nms_threshold = settings.MULTI_SCALE_NMS_THRESHOLD
 
     def initialize(self):
-        """Initialize YOLOv11 model."""
         if self._initialized:
             return
 
@@ -126,31 +111,17 @@ class YOLOv11Detector:
         if not self._initialized:
             self.initialize()
 
-        results = {
-            "ppe_detections": {},
-            "violation_detections": {},
-            "action_violations": [],
-            "frame_shape": frame.shape[:2],
-        }
-
-        if self.model is None:
-            raise ModelUnavailableError(self.last_error or "YOLOv11 PPE model unavailable; no detections were produced.")
-
         try:
-            detections = self._run_model(frame)
-
-            ppe_detections, violation_detections, action_violations = self._parse_detections(detections)
-
-            results["ppe_detections"] = ppe_detections
-            results["violation_detections"] = violation_detections
-            results["action_violations"] = action_violations
-
+            ppe, violations, actions = self._parse_detections(self._run_model(frame))
+            return {
+                "ppe_detections": ppe,
+                "violation_detections": violations,
+                "action_violations": actions,
+            }
         except Exception as e:
             logger.error(f"YOLOv11 detection error: {e}")
             self.last_error = "YOLOv11 inference failed. Check model configuration and runtime resources. No detections were produced."
             raise ModelUnavailableError(self.last_error) from e
-
-        return results
 
     def _run_model(self, frame: np.ndarray) -> List[Dict]:
         # An exported ONNX graph has a fixed input size, so it cannot run at other scales.
@@ -184,17 +155,10 @@ class YOLOv11Detector:
 
         class_detections: Dict[int, List[Dict]] = {}
         for det in detections:
-            class_id = det["class_id"]
-            if class_id not in class_detections:
-                class_detections[class_id] = []
-            class_detections[class_id].append(det)
+            class_detections.setdefault(det["class_id"], []).append(det)
 
         merged = []
         for class_dets in class_detections.values():
-            if len(class_dets) == 1:
-                merged.append(class_dets[0])
-                continue
-
             boxes = np.array([d["box"] for d in class_dets])
             scores = np.array([d["confidence"] for d in class_dets])
             keep_indices = self._nms(boxes, scores, self.multi_scale_nms_threshold)
@@ -206,36 +170,18 @@ class YOLOv11Detector:
     def _nms(
         self, boxes: np.ndarray, scores: np.ndarray, threshold: float
     ) -> List[int]:
-        if len(boxes) == 0:
-            return []
-
         order = scores.argsort()[::-1]
         keep = []
 
         while len(order) > 0:
             i = order[0]
             keep.append(i)
-            if len(order) == 1:
-                break
 
             remaining = order[1:]
-            ious = self._compute_iou_batch(boxes[i], boxes[remaining])
+            ious = iou_matrix(boxes[i : i + 1], boxes[remaining])[0]
             order = remaining[ious < threshold]
 
         return keep
-
-    def _compute_iou_batch(self, box: np.ndarray, boxes: np.ndarray) -> np.ndarray:
-        x1 = np.maximum(box[0], boxes[:, 0])
-        y1 = np.maximum(box[1], boxes[:, 1])
-        x2 = np.minimum(box[2], boxes[:, 2])
-        y2 = np.minimum(box[3], boxes[:, 3])
-
-        intersection = np.maximum(0, x2 - x1) * np.maximum(0, y2 - y1)
-        box_area = (box[2] - box[0]) * (box[3] - box[1])
-        boxes_area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-        union = box_area + boxes_area - intersection
-
-        return intersection / np.maximum(union, 1e-6)
 
     def _parse_detections(self, detections: List[Dict]) -> Tuple:
         ppe_detections = {ppe_type: [] for ppe_type in settings.PPE_PROMPTS}

@@ -39,7 +39,6 @@ class PersonService:
         await self.session.flush()
 
     async def get_person(self, person_id: str) -> Optional[Person]:
-        """Get a person by ID."""
         return await self.session.get(Person, person_id)
 
     async def get_or_create_person(self, person_id: str, embedding: Optional[object] = None) -> Person:
