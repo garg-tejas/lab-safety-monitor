@@ -80,7 +80,7 @@ class DetectionPipeline:
             "ready": self.ready,
             "inference_mode": "mock" if getattr(self.detector, "mock_mode", False) else "real",
             "segmenter": getattr(self.detector, "segmenter_name", None),
-            "identity": "insightface" if self.identity else "off",
+            "identity": "off" if not self.identity else "mock" if settings.USE_MOCK_FACE else "insightface",
             "error": self.last_error,
         }
 

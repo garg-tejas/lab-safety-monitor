@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class YOLOv11Detector:
-    """PPE Detector using trained YOLOv11 model."""
+    """PPE detector. It has no person class: HybridDetector supplies the people."""
 
     # Class names as they are spelled in the training data, normalised, so that a
     # checkpoint is read by name and not by an assumed class order.
@@ -127,7 +127,6 @@ class YOLOv11Detector:
             self.initialize()
 
         results = {
-            "persons": [],
             "ppe_detections": {},
             "violation_detections": {},
             "action_violations": [],
@@ -140,11 +139,8 @@ class YOLOv11Detector:
         try:
             detections = self._run_model(frame)
 
-            persons, ppe_detections, violation_detections, action_violations = (
-                self._parse_detections(detections, frame.shape[:2])
-            )
+            ppe_detections, violation_detections, action_violations = self._parse_detections(detections)
 
-            results["persons"] = persons
             results["ppe_detections"] = ppe_detections
             results["violation_detections"] = violation_detections
             results["action_violations"] = action_violations
@@ -241,10 +237,7 @@ class YOLOv11Detector:
 
         return intersection / np.maximum(union, 1e-6)
 
-    def _parse_detections(
-        self, detections: List[Dict], frame_shape: Tuple[int, int]
-    ) -> Tuple:
-        persons = []
+    def _parse_detections(self, detections: List[Dict]) -> Tuple:
         ppe_detections = {ppe_type: [] for ppe_type in settings.PPE_PROMPTS}
         violation_detections = {}
         action_violations = []
@@ -266,39 +259,7 @@ class YOLOv11Detector:
             else:
                 action_violations.append({**entry, "action": name})
 
-        # Create person boxes from detections
-        all_boxes = []
-        for ppe_list in ppe_detections.values():
-            all_boxes.extend([d["box"] for d in ppe_list])
-        for viol_list in violation_detections.values():
-            all_boxes.extend([d["box"] for d in viol_list])
-        for action in action_violations:
-            all_boxes.append(action["box"])
-
-        if all_boxes:
-            persons = self._create_person_boxes(all_boxes, frame_shape)
-
-        return persons, ppe_detections, violation_detections, action_violations
-
-    def _create_person_boxes(self, boxes: List, frame_shape: tuple) -> List[Dict]:
-        if not boxes:
-            return []
-
-        x1_min = min(box[0] for box in boxes)
-        y1_min = min(box[1] for box in boxes)
-        x2_max = max(box[2] for box in boxes)
-        y2_max = max(box[3] for box in boxes)
-
-        h, w = frame_shape
-        padding = 50
-        person_box = [
-            max(0, x1_min - padding),
-            max(0, y1_min - padding),
-            min(w, x2_max + padding),
-            min(h, y2_max + padding),
-        ]
-
-        return [{"id": 0, "box": person_box, "score": 0.9, "mask": None}]
+        return ppe_detections, violation_detections, action_violations
 
 
 # Singleton

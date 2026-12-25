@@ -21,10 +21,11 @@ class HybridDetector:
 
     SAM3 masks are used when USE_SAM3 is on, with SAM2 as the fallback when USE_SAM2 is
     on. `segmenter_name` tells which one is in use. If no enabled segmenter can load,
-    that is an error: box-shaped masks are never made up.
+    that is an error: box-shaped masks are never made up. `use_masks=False` associates by box.
     """
 
-    def __init__(self):
+    def __init__(self, use_masks: bool = True):
+        self.use_masks = use_masks
         self.person_detector: Optional[PersonDetector] = None
         self.ppe_detector: Optional[YOLOv11Detector] = None
         self.segmenter: Optional[Any] = None
@@ -38,7 +39,7 @@ class HybridDetector:
         self.person_detector.initialize()
         self.ppe_detector = get_yolov11_detector()
         self.ppe_detector.initialize()
-        self.segmenter = self._load_segmenter()
+        self.segmenter = self._load_segmenter() if self.use_masks else None
         self._initialized = True
         logger.info("HybridDetector ready (segmenter: %s)", self.segmenter_name)
 
@@ -108,9 +109,9 @@ class HybridDetector:
 _hybrid_detector: Optional[HybridDetector] = None
 
 
-def get_hybrid_detector() -> HybridDetector:
+def get_hybrid_detector(use_masks: bool = True) -> HybridDetector:
     """Get singleton HybridDetector instance."""
     global _hybrid_detector
     if _hybrid_detector is None:
-        _hybrid_detector = HybridDetector()
+        _hybrid_detector = HybridDetector(use_masks)
     return _hybrid_detector

@@ -16,7 +16,7 @@ from typing import Any, List, Optional, Sequence
 import numpy as np
 
 from ..core.config import settings
-from ..core.model_status import ModelUnavailableError
+from ..core.model_status import ModelUnavailableError, sam3_source
 
 logger = logging.getLogger(__name__)
 
@@ -49,12 +49,7 @@ class SAM3Segmenter:
             cuda = torch.cuda.is_available()
             self.device = "cuda" if cuda else "cpu"
             self.dtype = torch.bfloat16 if cuda else torch.float32
-            local = settings.SAM3_MODEL_PATH
-            offline = local is not None and (local / "config.json").is_file()
-            source = {
-                "pretrained_model_name_or_path": str(local) if offline else settings.SAM3_MODEL_ID,
-                "token": None if offline else settings.HF_TOKEN,
-            }
+            source = sam3_source()
             processor = Sam3TrackerVideoProcessor.from_pretrained(**source)
             model = Sam3TrackerVideoModel.from_pretrained(**source)
             self.processor = processor

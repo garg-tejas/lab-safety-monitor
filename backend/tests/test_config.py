@@ -21,6 +21,11 @@ def test_env_example_only_documents_settings_that_exist():
     assert [key for key in example_keys() if key not in Settings.model_fields] == []
 
 
+def test_sam2_weights_follow_the_model_type():
+    settings = Settings(_env_file=None, SAM2_MODEL_TYPE="sam2.1_hiera_tiny")
+    assert settings.SAM2_MODEL_PATH.name == "sam2.1_hiera_tiny.pt"
+
+
 @pytest.mark.parametrize("raw", ["http://a, http://b", '["http://a", "http://b"]'])
 def test_cors_origins_accept_csv_and_json(monkeypatch, raw):
     monkeypatch.setenv("CORS_ORIGINS", raw)

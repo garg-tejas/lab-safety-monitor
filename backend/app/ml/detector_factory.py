@@ -7,7 +7,6 @@ Factory pattern to create and return the appropriate detector based on configura
 from typing import TYPE_CHECKING, Union
 from ..core.config import settings
 from .sam3_detector import SAM3Detector, get_detector as get_sam3_detector
-from .yolov11_detector import YOLOv11Detector, get_yolov11_detector
 
 if TYPE_CHECKING:
     from .hybrid_detector import HybridDetector
@@ -15,12 +14,12 @@ if TYPE_CHECKING:
 _mock_detector = None
 
 
-def get_detector() -> Union[SAM3Detector, YOLOv11Detector, "HybridDetector"]:
+def get_detector() -> Union[SAM3Detector, "HybridDetector"]:
     """
     Get the appropriate detector based on configuration.
 
     Returns:
-        Detector instance (HybridDetector, YOLOv11Detector, or SAM3Detector)
+        Detector instance (HybridDetector or SAM3Detector)
     """
     detector_type = settings.DETECTOR_TYPE.lower()
 
@@ -35,7 +34,9 @@ def get_detector() -> Union[SAM3Detector, YOLOv11Detector, "HybridDetector"]:
 
         return get_hybrid_detector()
     elif detector_type == "yolov11":
-        return get_yolov11_detector()
+        from .hybrid_detector import get_hybrid_detector
+
+        return get_hybrid_detector(use_masks=False)
     elif detector_type == "sam3":
         return get_sam3_detector()
     else:
@@ -43,4 +44,4 @@ def get_detector() -> Union[SAM3Detector, YOLOv11Detector, "HybridDetector"]:
 
 
 # Type alias for the detector union
-DetectorType = Union[SAM3Detector, YOLOv11Detector, "HybridDetector"]
+DetectorType = Union[SAM3Detector, "HybridDetector"]

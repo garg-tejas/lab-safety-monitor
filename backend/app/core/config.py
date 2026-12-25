@@ -42,7 +42,6 @@ class Settings(BaseSettings):
     HF_TOKEN: Optional[str] = Field(default=None)
 
     # SAM3 settings
-    SAM3_MODEL: str = "facebook/sam3"
     SAM3_MODEL_ID: str = "facebook/sam3"  # Real SAM3 model on HuggingFace
     SAM3_MODEL_PATH: Optional[Path] = None  # local copy of the model repository, used if present
     USE_SAM3: bool = Field(default=True)
@@ -139,7 +138,7 @@ class Settings(BaseSettings):
             object.__setattr__(
                 self,
                 "SAM2_MODEL_PATH",
-                self.WEIGHTS_DIR / "sam2" / "sam2.1_hiera_base_plus.pt",
+                self.WEIGHTS_DIR / "sam2" / f"{self.SAM2_MODEL_TYPE}.pt",
             )
 
         if self.SAM3_MODEL_PATH is None:

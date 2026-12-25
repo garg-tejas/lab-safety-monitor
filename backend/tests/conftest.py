@@ -2,10 +2,14 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.config import Settings, settings
+
+settings.__dict__.update(Settings(_env_file=None).__dict__)  # a developer's .env must not change the tests
+
+# ruff: noqa: E402
 import app.models  # noqa: F401  (registers tables on Base.metadata)
 from app.api.routes import stream
 from app.core import database
-from app.core.config import settings
 from app.core.database import Base
 from app.ml import pipeline as pipeline_module
 from app.ml import stream_processor

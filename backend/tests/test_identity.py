@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.main import app
 from app.ml import identity as identity_module
 from app.ml import pipeline as pipeline_module
@@ -125,9 +125,13 @@ def test_mock_detector_does_not_need_the_face_model(scene, monkeypatch):
     assert DetectionPipeline().status()["identity"] == "off"
 
 
-def test_switched_off_by_default(scene, monkeypatch):
-    monkeypatch.undo()
-    assert settings.ENABLE_FACE_RECOGNITION is False
+def test_switched_off_by_default():
+    assert Settings(_env_file=None).ENABLE_FACE_RECOGNITION is False
+
+
+def test_mock_faces_are_not_reported_as_insightface(scene, monkeypatch):
+    monkeypatch.setattr(settings, "USE_MOCK_FACE", True)
+    assert DetectionPipeline().status()["identity"] == "mock"
 
 
 def test_stored_embedding_is_plain_data():
@@ -171,7 +175,8 @@ def test_identity_survives_a_restart_and_events_follow_the_person(scene, tmp_pat
         assert client.get("/health").json()["inference"]["identity"] == "insightface"
         assert upload_and_run(client, path)["persons_count"] == 1
         [ana] = client.get("/api/persons").json()["persons"]
-        assert client.patch(f"/api/persons/{ana['id']}", json={"name": "Ana"}).status_code == 200
+        assert client.patch(f"/api/persons/{ana['id']}", json={"name": "Ana"}).json()["name"] == "Ana"
+        assert client.get("/api/persons").json()["persons"][0]["last_seen"] == ana["last_seen"]
 
     with start_app(monkeypatch) as client:
         # The second event opens under the new track's own ID, before the face is recognised.
@@ -184,6 +189,7 @@ def test_identity_survives_a_restart_and_events_follow_the_person(scene, tmp_pat
         assert [e["person_id"] for e in found] == [ana["id"]] * 2
         assert not any(e["is_ongoing"] for e in found)
 
+        assert client.patch(f"/api/persons/{ana['id']}", json={"name": None}).json()["name"] is None
         assert client.delete(f"/api/persons/{ana['id']}/face").status_code == 204
 
     with start_app(monkeypatch) as client:

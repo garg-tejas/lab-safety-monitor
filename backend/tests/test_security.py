@@ -64,4 +64,4 @@ def test_websocket_uses_the_same_rule(app_db, monkeypatch):
 
 def test_health_is_public(call, monkeypatch):
     monkeypatch.setattr(settings, "API_KEY", KEY)
-    assert call("/", client=REMOTE) == 200
+    assert call("/health", client=REMOTE) == 200

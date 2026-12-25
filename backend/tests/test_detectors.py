@@ -1,14 +1,18 @@
 """Detector wiring with fake models: what is asked of them and what happens when they fail."""
 
+import sys
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from app.core.config import settings
-from app.core.model_status import ModelUnavailableError
+from app.core.model_status import ModelUnavailableError, sam3_source
 from app.ml import hybrid_detector, sam3_segmenter
+from app.ml.association import associate
+from app.ml.detector_factory import get_detector
 from app.ml.hybrid_detector import HybridDetector
+from app.ml.sam3_detector import SAM3Detector
 from app.ml.sam3_segmenter import mask_or_none
 from app.ml.yolov11_detector import YOLOv11Detector
 
@@ -142,6 +146,55 @@ def test_sam2_takes_over_when_sam3_cannot_load(monkeypatch):
     detector = HybridDetector()
     assert detector._load_segmenter() is sam2
     assert detector.segmenter_name == "sam2"  # what /health reports
+
+
+def test_yolov11_mode_keeps_people_apart(monkeypatch):
+    left, right = [0, 0, 100, 400], [400, 0, 500, 400]
+    seen = [("No Mask", 0.8, [20, 20, 60, 60]), ("Mask", 0.9, [420, 20, 460, 60])]
+    people = SimpleNamespace(initialize=lambda: None, detect=lambda frame: [{"box": b, "score": 0.9} for b in (left, right)])
+    monkeypatch.setattr(settings, "DETECTOR_TYPE", "yolov11")
+    monkeypatch.setattr(hybrid_detector, "_hybrid_detector", None)
+    monkeypatch.setattr(hybrid_detector, "get_person_detector", lambda: people)
+    monkeypatch.setattr(hybrid_detector, "get_yolov11_detector", lambda: ppe_detector(FakeYolo(NAMES, seen)))
+    detector = get_detector()
+    detector.initialize()  # needs no segmenter
+    found = detector.detect(FRAME)
+    associate(
+        found["persons"], found["ppe_detections"], found["violation_detections"], [], required_ppe=settings.REQUIRED_PPE
+    )
+    assert [p["missing_ppe"] for p in found["persons"]] == [["face mask"], []]
+
+
+def test_sam2_gets_a_config_name_hydra_can_resolve(monkeypatch, tmp_path):
+    from app.ml import sam2_segmenter
+
+    built = []
+    build = SimpleNamespace(build_sam2=lambda config, weights, device: built.append((config, weights)))
+    monkeypatch.setitem(sys.modules, "sam2", SimpleNamespace(__file__=str(tmp_path / "sam2" / "__init__.py")))
+    monkeypatch.setitem(sys.modules, "sam2.build_sam", build)
+    monkeypatch.setitem(sys.modules, "sam2.sam2_image_predictor", SimpleNamespace(SAM2ImagePredictor=lambda model: model))
+    monkeypatch.setattr(sam2_segmenter, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
+    config = tmp_path / "sam2/configs/sam2.1/sam2.1_hiera_b+.yaml"
+    config.parent.mkdir(parents=True)
+    config.touch()
+    weights = tmp_path / "sam2.1_hiera_base_plus.pt"
+    weights.touch()
+    monkeypatch.setattr(settings, "SAM2_MODEL_PATH", weights)
+    sam2_segmenter.SAM2Segmenter().initialize()
+    assert built == [("configs/sam2.1/sam2.1_hiera_b+.yaml", str(weights))]
+
+
+def test_sam3_source_is_the_configured_model(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "SAM3_MODEL_PATH", tmp_path)
+    monkeypatch.setattr(settings, "SAM3_MODEL_ID", "my/sam3")
+    monkeypatch.setattr(settings, "HF_TOKEN", "token")
+    asked = []
+    model = SimpleNamespace(from_pretrained=lambda **source: asked.append(source) or SimpleNamespace(to=lambda *a, **k: None))
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(Sam3Model=model, Sam3Processor=model))
+    SAM3Detector().initialize()
+    assert asked == [{"pretrained_model_name_or_path": "my/sam3", "token": "token"}] * 2
+    (tmp_path / "config.json").touch()
+    assert sam3_source() == {"pretrained_model_name_or_path": str(tmp_path), "token": None}
 
 
 def test_sparse_masks_are_rejected():

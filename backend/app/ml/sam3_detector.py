@@ -20,7 +20,7 @@ except ImportError:
     torch = None
 from typing import Dict, Any
 from ..core.config import settings
-from ..core.model_status import ModelUnavailableError
+from ..core.model_status import ModelUnavailableError, sam3_source
 
 logger = logging.getLogger(__name__)
 
@@ -61,16 +61,14 @@ class SAM3Detector:
         if self._initialized:
             return
 
-        model_id = getattr(settings, "SAM3_MODEL", "facebook/sam3")
-
         try:
             from transformers import Sam3Model, Sam3Processor
 
-            logger.info(f"Loading SAM 3 model from Hugging Face ({model_id}) on {self.device}...")
-            print(f"Loading SAM 3 model from Hugging Face ({model_id}) on {self.device}...")
+            source = sam3_source()
+            logger.info(f"Loading SAM 3 model from {source['pretrained_model_name_or_path']} on {self.device}...")
 
-            self.model = Sam3Model.from_pretrained(model_id).to(self.device, dtype=self.dtype)
-            self.processor = Sam3Processor.from_pretrained(model_id)
+            self.model = Sam3Model.from_pretrained(**source).to(self.device, dtype=self.dtype)
+            self.processor = Sam3Processor.from_pretrained(**source)
             self._model_available = True
             self._initialized = True
 

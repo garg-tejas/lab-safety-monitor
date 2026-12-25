@@ -45,7 +45,7 @@ class AvailabilityTests(unittest.TestCase):
         self.settings = SimpleNamespace(
             PPE_PROMPTS=["lab coat"], DETECTION_CONFIDENCE_THRESHOLD=0.5,
             REQUIRED_PPE=[], USE_MOCK_DETECTOR=False, ENABLE_FACE_RECOGNITION=False, MULTI_SCALE_ENABLED=False,
-            DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
+            SAM3_MODEL_ID="x", SAM3_MODEL_PATH=None, HF_TOKEN=None, DETECTOR_TYPE="hybrid", YOLOV11_MODEL_PATH=None, FRAME_SAMPLE_RATE=3, TRACK_IDLE_FRAMES=30,
         )
         self.fake_torch = module("torch", cuda=SimpleNamespace(is_available=lambda: False), float32="float32")
         self.patch = patch.dict(sys.modules, {
