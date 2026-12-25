@@ -35,7 +35,6 @@ export function VideoProcessor() {
   const [viewingJobId, setViewingJobId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
 
   const fetchVideos = useCallback(async () => {
     try {
@@ -68,7 +67,6 @@ export function VideoProcessor() {
     const timer = setInterval(fetchJobs, 1000);
     return () => clearInterval(timer);
   }, [hasActiveJobs, fetchJobs]);
-
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -171,10 +169,6 @@ export function VideoProcessor() {
 
   const handleCloseViewer = () => {
     setViewingJobId(null);
-    setIsStreaming(false);
-    if (videoRef.current) {
-      videoRef.current.pause();
-    }
   };
 
   const handleDownloadProcessed = (jobId: string) => {
@@ -257,14 +251,12 @@ export function VideoProcessor() {
                 /* Demo mode: use local video file */
                 <video
                   key="demo-video"
-                  ref={videoRef}
                   controls
                   autoPlay
                   muted
                   playsInline
                   loop
                   className="w-full h-full object-contain"
-                  onLoadedData={() => console.log("Demo video loaded successfully")}
                   onError={(e) => {
                     console.error("Demo video error:", e);
                     setError("Failed to load demo video");
@@ -283,7 +275,6 @@ export function VideoProcessor() {
                 />
               ) : (
                 <video
-                  ref={videoRef}
                   src={api.getProcessedVideoUrl(viewingJobId)}
                   controls
                   autoPlay
@@ -531,6 +522,3 @@ export function VideoProcessor() {
     </Card>
   );
 }
-
-// Keep old export name for compatibility
-export const VideoPlayer = VideoProcessor;

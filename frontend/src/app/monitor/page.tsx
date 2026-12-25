@@ -14,7 +14,7 @@ import { useWebSocket, AlertMessage } from "@/providers/websocket-provider";
 import { useDemoMode } from "@/providers/demo-context";
 import { demoLiveViolations } from "@/lib/demo-data";
 
-const VideoPlayer = dynamic(() => import("@/components/video-player").then((m) => m.VideoPlayer), { loading: () => <CardLoader />, ssr: false });
+const VideoPlayer = dynamic(() => import("@/components/video-player").then((m) => m.VideoProcessor), { loading: () => <CardLoader />, ssr: false });
 
 export default function MonitorPage() {
   const { isDemoMode } = useDemoMode();

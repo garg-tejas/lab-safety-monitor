@@ -17,8 +17,3 @@ export function DemoBanner() {
     </div>
   );
 }
-
-export function DemoModeIndicator() {
-  const { isDemoMode } = useDemoMode();
-  return isDemoMode ? <span className="console-source-tag">Demonstration</span> : null;
-}

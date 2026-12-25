@@ -4,7 +4,6 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useDemoMode } from "@/providers/demo-context";
 
-// Define types for our WebSocket messages
 export type AlertMessage = {
   type: "violation" | "system";
   title: string;
@@ -20,13 +19,11 @@ export type AlertMessage = {
 
 type WebSocketContextType = {
   isConnected: boolean;
-  lastMessage: AlertMessage | null;
   recentAlerts: { message: AlertMessage; receivedAt: number }[];
 };
 
 const WebSocketContext = createContext<WebSocketContextType>({
   isConnected: false,
-  lastMessage: null,
   recentAlerts: [],
 });
 
@@ -37,7 +34,6 @@ export function useWebSocket() {
 export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   const { isDemoMode } = useDemoMode();
   const [isConnected, setIsConnected] = useState(false);
-  const [lastMessage, setLastMessage] = useState<AlertMessage | null>(null);
   const [recentAlerts, setRecentAlerts] = useState<{ message: AlertMessage; receivedAt: number }[]>([]);
 
   useEffect(() => {
@@ -56,7 +52,6 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          setLastMessage(data);
           if (data.type === "violation") {
             setRecentAlerts((previous) => [{ message: data, receivedAt: Date.now() }, ...previous].slice(0, 20));
           }
@@ -81,7 +76,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   }, [isDemoMode]);
 
   return (
-    <WebSocketContext.Provider value={{ isConnected: !isDemoMode && isConnected, lastMessage: isDemoMode ? null : lastMessage, recentAlerts: isDemoMode ? [] : recentAlerts }}>
+    <WebSocketContext.Provider value={{ isConnected: !isDemoMode && isConnected, recentAlerts: isDemoMode ? [] : recentAlerts }}>
       {children}
     </WebSocketContext.Provider>
   );

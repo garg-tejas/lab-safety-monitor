@@ -3,12 +3,11 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 
 interface CardProps extends React.ComponentProps<"div"> {
-  variant?: "default" | "glass" | "gradient" | "elevated" | "glow" | "success" | "danger" | "warning";
+  variant?: "default" | "glass";
   hover?: boolean;
-  glow?: "primary" | "success" | "warning" | "danger" | null;
 }
 
-function Card({ className, variant = "default", hover = false, glow = null, ...props }: CardProps) {
+function Card({ className, variant = "default", hover = false, ...props }: CardProps) {
   return (
     <div
       data-slot="card"
@@ -18,23 +17,8 @@ function Card({ className, variant = "default", hover = false, glow = null, ...p
         variant === "default" && "bg-card text-card-foreground shadow-sm",
         // Glassmorphism variant
         variant === "glass" && "glass text-card-foreground",
-        // Gradient border variant
-        variant === "gradient" && "bg-card text-card-foreground shadow-sm gradient-border",
-        // Elevated variant with stronger shadow
-        variant === "elevated" && "bg-card text-card-foreground shadow-lg",
-        // Glow variant - animated glow effect
-        variant === "glow" && "bg-card text-card-foreground shadow-lg pulse-glow border-primary/30",
-        // Semantic variants
-        variant === "success" && "bg-success/5 text-card-foreground border-success/20 shadow-sm",
-        variant === "danger" && "bg-danger/5 text-card-foreground border-danger/20 shadow-sm",
-        variant === "warning" && "bg-warning/5 text-card-foreground border-warning/20 shadow-sm",
         // Hover lift effect
         hover && "hover-lift cursor-pointer",
-        // Glow effect on hover
-        glow === "primary" && "hover:glow-primary hover:border-primary/40",
-        glow === "success" && "hover:glow-success hover:border-success/40",
-        glow === "warning" && "hover:glow-warning hover:border-warning/40",
-        glow === "danger" && "hover:glow-danger hover:border-danger/40",
         className
       )}
       {...props}
@@ -75,19 +59,6 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardAction({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-action"
-      className={cn(
-        "col-start-2 row-span-2 row-start-1 self-start justify-self-end",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
 function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -98,22 +69,10 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-footer"
-      className={cn("flex items-center px-6 [.border-t]:pt-6", className)}
-      {...props}
-    />
-  )
-}
-
 export {
   Card,
   CardHeader,
-  CardFooter,
   CardTitle,
-  CardAction,
   CardDescription,
   CardContent,
 }

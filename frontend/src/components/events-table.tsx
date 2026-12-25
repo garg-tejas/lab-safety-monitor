@@ -1,7 +1,6 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -15,34 +14,9 @@ import { Clock, User, AlertTriangle } from "lucide-react";
 
 interface EventsTableProps {
   events: ComplianceEvent[];
-  loading?: boolean;
 }
 
-export function EventsTable({ events, loading = false }: EventsTableProps) {
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        {[...Array(5)].map((_, i) => (
-          <div
-            key={i}
-            className="flex items-center gap-4 p-4 rounded-xl border border-border/50"
-          >
-            <Skeleton className="h-10 w-10 rounded-xl shimmer" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-4 w-48 shimmer" />
-              <Skeleton className="h-3 w-32 shimmer" />
-            </div>
-            <Skeleton className="h-6 w-20 rounded-full shimmer" />
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (events.length === 0) {
-    return null;
-  }
-
+export function EventsTable({ events }: EventsTableProps) {
   return (
     <div className="rounded-xl border border-border/50 overflow-hidden">
       <Table>
@@ -148,7 +122,6 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
               </TableCell>
               <TableCell>
                 <div className="flex flex-wrap gap-1.5 max-w-[200px]">
-                  {/* Missing PPE violations */}
                   {event.missing_ppe.length > 0 &&
                     event.missing_ppe.map((ppe) => (
                       <Badge
@@ -159,7 +132,6 @@ export function EventsTable({ events, loading = false }: EventsTableProps) {
                         No {formatPPE(ppe)}
                       </Badge>
                     ))}
-                  {/* Action violations (Drinking/Eating) */}
                   {event.action_violations &&
                     event.action_violations.length > 0 &&
                     event.action_violations.map((action) => (
@@ -207,6 +179,5 @@ function formatClock(seconds: number): string {
 }
 
 function formatAction(action: string): string {
-  // Capitalize first letter of action (e.g., "drinking" -> "Drinking")
   return action.charAt(0).toUpperCase() + action.slice(1);
 }

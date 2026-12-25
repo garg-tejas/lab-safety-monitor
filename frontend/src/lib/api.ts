@@ -80,11 +80,6 @@ export interface VideoFile {
   size_mb: number;
 }
 
-export interface ProcessingStatus {
-  active_jobs: number;
-  total_jobs: number;
-}
-
 class ApiClient {
   private baseUrl: string;
 
@@ -132,19 +127,6 @@ class ApiClient {
   }
 
   // Events endpoints
-  async getEvents(params: {
-    page?: number;
-    page_size?: number;
-    person_id?: string;
-  } = {}): Promise<{ events: ComplianceEvent[]; total: number; page: number; page_size: number }> {
-    const searchParams = new URLSearchParams();
-    if (params.page) searchParams.set('page', params.page.toString());
-    if (params.page_size) searchParams.set('page_size', params.page_size.toString());
-    if (params.person_id) searchParams.set('person_id', params.person_id);
-
-    return this.fetch(`/api/events?${searchParams.toString()}`);
-  }
-
   async getRecentViolations(limit: number = 10): Promise<ComplianceEvent[]> {
     return this.fetch<ComplianceEvent[]>(`/api/events/recent/violations?limit=${limit}`);
   }
@@ -152,14 +134,6 @@ class ApiClient {
   // Persons endpoints
   async getPersons(page: number = 1, pageSize: number = 20): Promise<{ persons: Person[]; total: number }> {
     return this.fetch(`/api/persons?page=${page}&page_size=${pageSize}`);
-  }
-
-  async getPerson(personId: string): Promise<Person> {
-    return this.fetch<Person>(`/api/persons/${personId}`);
-  }
-
-  async getTopViolators(limit: number = 5): Promise<Person[]> {
-    return this.fetch<Person[]>(`/api/persons/top/violators?limit=${limit}`);
   }
 
   async updatePerson(personId: string, name: string | null): Promise<Person> {
@@ -170,10 +144,6 @@ class ApiClient {
   }
 
   // Video processing endpoints
-  async getProcessingStatus(): Promise<ProcessingStatus> {
-    return this.fetch<ProcessingStatus>('/api/stream/status');
-  }
-
   async uploadVideo(file: File): Promise<{ message: string; filename: string }> {
     const formData = new FormData();
     formData.append('file', file);
@@ -202,10 +172,6 @@ class ApiClient {
     return this.fetch<{ jobs: ProcessingJob[] }>('/api/stream/jobs');
   }
 
-  async getJobStatus(jobId: string): Promise<ProcessingJob> {
-    return this.fetch<ProcessingJob>(`/api/stream/jobs/${jobId}`);
-  }
-
   async getUploadedVideos(): Promise<{ videos: VideoFile[] }> {
     return this.fetch<{ videos: VideoFile[] }>('/api/stream/videos');
   }
@@ -216,7 +182,6 @@ class ApiClient {
     });
   }
 
-  // Get the URL for the processed/annotated video
   getProcessedVideoUrl(jobId: string): string {
     return withKey(`${this.baseUrl}/api/stream/processed/${jobId}`);
   }
@@ -226,7 +191,6 @@ class ApiClient {
     return withKey(`${this.baseUrl}/api/stream/processed/${jobId}/stream`);
   }
 
-  // Get the URL for live webcam feed with real-time detection
   getLiveFeedUrl(): string {
     return withKey(`${this.baseUrl}/api/stream/live/feed`);
   }

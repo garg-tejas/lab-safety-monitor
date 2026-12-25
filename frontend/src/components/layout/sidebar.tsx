@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Camera, ChevronLeft, ChevronRight, History, LayoutDashboard, Menu, Moon, Settings, Shield, Sun, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { STORAGE_KEYS, getStorageItem, migrateStorageKeys, setStorageItem } from "@/lib/storage";
+import { STORAGE_KEYS, getStorageItem, setStorageItem } from "@/lib/storage";
 import { useDemoMode } from "@/providers/demo-context";
 import { useMounted } from "@/hooks/use-mounted";
 import { useTheme } from "@/hooks/use-theme";
@@ -29,7 +29,6 @@ export function Sidebar() {
   const { isDemoMode, setDemoMode, isBackendAvailable, checkBackendStatus } = useDemoMode();
 
   useEffect(() => {
-    migrateStorageKeys();
     document.documentElement.classList.toggle("dark", isDark);
   }, [isDark]);
 

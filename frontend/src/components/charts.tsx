@@ -2,8 +2,7 @@
 
 import { AreaChart, Area, BarChart, Bar, CartesianGrid, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
 
-interface TimelineData { date: string; violations: number }
-interface PPEBreakdown { ppe_type: string; count: number }
+import type { PPEBreakdown, TimelineData } from "@/lib/api";
 const tooltipStyle = { background: "var(--popover)", color: "var(--popover-foreground)", border: "1px solid var(--border)", borderRadius: 4, fontSize: 12 };
 const axisStyle = { fill: "var(--muted-foreground)", fontSize: 10 };
 

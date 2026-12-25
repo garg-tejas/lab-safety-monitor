@@ -5,7 +5,6 @@
 
 import type { SummaryStats, ComplianceEvent, Person, TimelineData, PPEBreakdown, ProcessingJob, VideoFile } from "./api";
 
-// Generate timestamps relative to current time
 const now = new Date();
 
 function hoursAgo(hours: number): string {
@@ -21,7 +20,6 @@ function dayAgo(days: number): string {
     return new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toLocaleDateString("en-CA");
 }
 
-// Demo summary statistics
 export const demoStats: SummaryStats = {
     total_events: 89,
     today_events: 7,
@@ -30,7 +28,6 @@ export const demoStats: SummaryStats = {
     last_updated: now.toISOString(),
 };
 
-// Demo compliance events (violations)
 export const demoEvents: ComplianceEvent[] = [
     {
         id: "demo-event-001",
@@ -132,7 +129,6 @@ export const demoEvents: ComplianceEvent[] = [
     },
 ];
 
-// Demo persons
 export const demoPersons: Person[] = [
     {
         id: "person-001",
@@ -211,7 +207,6 @@ export const demoTimeline: TimelineData[] = [
     { date: dayAgo(0), violations: 7 },
 ];
 
-// Demo PPE breakdown
 export const demoPPEBreakdown: PPEBreakdown[] = [
     { ppe_type: "safety_goggles", count: 34 },
     { ppe_type: "face_mask", count: 28 },
@@ -219,7 +214,6 @@ export const demoPPEBreakdown: PPEBreakdown[] = [
     { ppe_type: "gloves", count: 8 },
 ];
 
-// Demo processing jobs
 export const demoProcessingJobs: ProcessingJob[] = [
     {
         id: "demo-job-001",
@@ -237,7 +231,6 @@ export const demoProcessingJobs: ProcessingJob[] = [
     },
 ];
 
-// Demo uploaded videos
 export const demoVideos: VideoFile[] = [
     {
         filename: "lab_safety_demo.mp4",
@@ -265,27 +258,6 @@ export const demoLiveViolations = [
     },
 ];
 
-// Helper to get paginated events
-export function getDemoEvents(params: {
-    page?: number;
-    page_size?: number;
-}): { events: ComplianceEvent[]; total: number; page: number; page_size: number } {
-    const page = params.page || 1;
-    const pageSize = params.page_size || 20;
-    const events = demoEvents;
-
-    const start = (page - 1) * pageSize;
-    const end = start + pageSize;
-
-    return {
-        events: events.slice(start, end),
-        total: events.length,
-        page,
-        page_size: pageSize,
-    };
-}
-
-// Helper to get paginated persons
 export function getDemoPersons(page: number = 1, pageSize: number = 20): { persons: Person[]; total: number } {
     const start = (page - 1) * pageSize;
     const end = start + pageSize;
@@ -296,19 +268,6 @@ export function getDemoPersons(page: number = 1, pageSize: number = 20): { perso
     };
 }
 
-// Helper to get recent violations
 export function getDemoRecentViolations(limit: number = 10): ComplianceEvent[] {
     return demoEvents.slice(0, limit);
-}
-
-// Helper to get top violators
-export function getDemoTopViolators(limit: number = 5): Person[] {
-    return [...demoPersons]
-        .sort((a, b) => b.violation_count - a.violation_count)
-        .slice(0, limit);
-}
-
-// Helper to get person by ID
-export function getDemoPerson(personId: string): Person | undefined {
-    return demoPersons.find(p => p.id === personId);
 }

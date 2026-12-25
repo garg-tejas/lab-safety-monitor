@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -20,39 +19,14 @@ import { useDemoMode } from "@/providers/demo-context";
 
 interface PersonsTableProps {
   persons: Person[];
-  loading?: boolean;
-  onUpdate?: () => void;
+  onUpdate: () => void;
 }
 
-export function PersonsTable({ persons, loading = false, onUpdate }: PersonsTableProps) {
+export function PersonsTable({ persons, onUpdate }: PersonsTableProps) {
   const { isDemoMode } = useDemoMode();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState<string>("");
   const [saving, setSaving] = useState(false);
-
-  if (loading) {
-    return (
-      <div className="space-y-3">
-        {[...Array(5)].map((_, i) => (
-          <div
-            key={i}
-            className="flex items-center gap-4 p-4 rounded-xl border border-border/50"
-          >
-            <Skeleton className="h-12 w-12 rounded-xl shimmer" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-4 w-32 shimmer" />
-              <Skeleton className="h-3 w-48 shimmer" />
-            </div>
-            <Skeleton className="h-8 w-24 rounded-full shimmer" />
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (persons.length === 0) {
-    return null;
-  }
 
   const handleStartEdit = (person: Person) => {
     setEditingId(person.id);
@@ -71,9 +45,7 @@ export function PersonsTable({ persons, loading = false, onUpdate }: PersonsTabl
       await api.updatePerson(personId, editName.trim() || null);
       setEditingId(null);
       setEditName("");
-      if (onUpdate) {
-        onUpdate();
-      }
+      onUpdate();
     } catch (error) {
       console.error("Failed to update person:", error);
       alert("Failed to update person name");

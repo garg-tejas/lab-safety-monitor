@@ -35,11 +35,6 @@ const badgeVariants = cva(
           "border-danger/20 bg-danger/10 text-danger dark:bg-danger/20 dark:text-danger",
         "info-soft":
           "border-info/20 bg-info/10 text-info dark:bg-info/20 dark:text-info",
-        // Glow variants for emphasis
-        "success-glow":
-          "border-transparent bg-success text-success-foreground shadow-[0_0_10px_var(--glow-success)]",
-        "danger-glow":
-          "border-transparent bg-danger text-danger-foreground shadow-[0_0_10px_var(--glow-danger)]",
       },
     },
     defaultVariants: {

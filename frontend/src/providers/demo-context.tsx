@@ -6,7 +6,6 @@ import { getStorageItem, setStorageItem } from "@/lib/storage";
 
 interface DemoModeContextType {
     isDemoMode: boolean;
-    toggleDemoMode: () => void;
     setDemoMode: (enabled: boolean) => void;
     isBackendAvailable: boolean;
     checkBackendStatus: () => Promise<boolean>;
@@ -14,14 +13,12 @@ interface DemoModeContextType {
 
 const DemoModeContext = createContext<DemoModeContextType | undefined>(undefined);
 
-// Add demo mode storage key
 const DEMO_MODE_KEY = "sentinelvision_demo_mode_v1";
 
 export function DemoModeProvider({ children }: { children: ReactNode }) {
     const [isDemoMode, setIsDemoMode] = useState(true); // Default to true
     const [isBackendAvailable, setIsBackendAvailable] = useState(false);
 
-    // Check backend availability
     const checkBackendStatus = useCallback(async (): Promise<boolean> => {
         try {
             const available = await api.isReachable();
@@ -33,7 +30,6 @@ export function DemoModeProvider({ children }: { children: ReactNode }) {
         }
     }, []);
 
-    // Initialize state from localStorage
     useEffect(() => {
         const stored = getStorageItem(DEMO_MODE_KEY);
 
@@ -47,14 +43,6 @@ export function DemoModeProvider({ children }: { children: ReactNode }) {
         return () => { cancelled = true; };
     }, [checkBackendStatus]);
 
-    const toggleDemoMode = useCallback(() => {
-        setIsDemoMode((prev) => {
-            const newValue = !prev;
-            setStorageItem(DEMO_MODE_KEY, String(newValue));
-            return newValue;
-        });
-    }, []);
-
     const setDemoModeValue = useCallback((enabled: boolean) => {
         setIsDemoMode(enabled);
         setStorageItem(DEMO_MODE_KEY, String(enabled));
@@ -64,7 +52,6 @@ export function DemoModeProvider({ children }: { children: ReactNode }) {
         <DemoModeContext.Provider
             value={{
                 isDemoMode,
-                toggleDemoMode,
                 setDemoMode: setDemoModeValue,
                 isBackendAvailable,
                 checkBackendStatus,
@@ -75,21 +62,8 @@ export function DemoModeProvider({ children }: { children: ReactNode }) {
     );
 }
 
-// Default values for when context is not available (SSR/static generation)
-const defaultContextValue: DemoModeContextType = {
-    isDemoMode: true,
-    toggleDemoMode: () => { },
-    setDemoMode: () => { },
-    isBackendAvailable: false,
-    checkBackendStatus: async () => false,
-};
-
 export function useDemoMode() {
     const context = useContext(DemoModeContext);
-    // Return default values if context is not available (SSR/static generation)
-    if (context === undefined) {
-        return defaultContextValue;
-    }
+    if (!context) throw new Error("useDemoMode needs DemoModeProvider");
     return context;
 }
-
