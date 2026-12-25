@@ -7,6 +7,7 @@ import asyncio
 import logging
 import shutil
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -25,9 +26,9 @@ from pydantic import BaseModel
 from ...core.config import settings
 from ...core.database import async_session
 from ...ml.pipeline import get_pipeline
-from ...ml.stream_processor import generate_live_stream, live_session
+from ...ml.stream_processor import LiveFeedResponse, live_session
 from ...core.model_status import ModelUnavailableError
-from ...core.paths import resolve_video, safe_video_name
+from ...core.paths import VIDEO_EXTENSIONS, resolve_video, safe_video_name
 from ...services.persistence import PersistenceManager
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,9 @@ class VideoProcessingManager:
     def update_job(self, job_id: str, **kwargs):
         if job_id in self.jobs:
             self.jobs[job_id].update(kwargs)
+
+    def jobs_for(self, filename: str) -> List[Dict[str, Any]]:
+        return [job for job in self.jobs.values() if job["filename"] == filename]
 
     def list_jobs(self) -> List[Dict[str, Any]]:
         return list(self.jobs.values())
@@ -196,7 +200,7 @@ async def _run_job(job_id: str, video_path: str):
         )
         return
 
-    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    total_frames = max(0, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))  # negative when the container has none
     video_fps = cap.get(cv2.CAP_PROP_FPS)
     frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -308,8 +312,8 @@ async def list_uploaded_videos():
     settings.VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
 
     videos = []
-    for ext in ["*.mp4", "*.avi", "*.mov", "*.mkv", "*.webm"]:
-        for path in settings.VIDEOS_DIR.glob(ext):
+    for path in sorted(settings.VIDEOS_DIR.iterdir()):
+        if path.suffix.lower() in VIDEO_EXTENSIONS:
             videos.append(
                 {
                     "filename": path.name,
@@ -330,7 +334,12 @@ async def delete_video(filename: str):
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Video not found: {filename}")
 
+    if any(job["status"] in ("pending", "processing") for job in processing_manager.jobs_for(video_path.name)):
+        raise HTTPException(status_code=409, detail=f"{filename} is being processed")
     video_path.unlink()
+    # A later upload may get this name, and must not inherit these results.
+    for job in processing_manager.jobs_for(video_path.name):
+        del processing_manager.jobs[job["id"]]
     return {"message": f"Deleted {filename}"}
 
 
@@ -413,26 +422,26 @@ async def stream_processed_video(job_id: str):
     if output_video is None:
         raise HTTPException(status_code=404, detail="Processed video not found.")
 
+    def next_jpeg(cap) -> Optional[bytes]:
+        ok, frame = cap.read()
+        return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes() if ok else None
+
     async def generate_frames():
         """Generate MJPEG frames from the processed video."""
         cap = cv2.VideoCapture(str(output_video))
         try:
-            while cap.isOpened():
-                ret, frame = cap.read()
-                if not ret:
+            delay = 1 / (cap.get(cv2.CAP_PROP_FPS) or settings.FRAME_SAMPLE_RATE)
+            while True:
+                started = time.monotonic()
+                frame_bytes = await asyncio.to_thread(next_jpeg, cap)
+                if frame_bytes is None:
                     break
-
-                # Encode frame as JPEG
-                _, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                frame_bytes = jpeg.tobytes()
-
                 yield (
                     b"--frame\r\n"
                     b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
                 )
 
-                # Control playback speed (roughly 10 FPS)
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(max(0.0, delay - (time.monotonic() - started)))
         finally:
             cap.release()
 
@@ -469,16 +478,13 @@ async def live_webcam_feed():
     except ModelUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    opened = await asyncio.to_thread(
+    viewer = await asyncio.to_thread(
         live_session.acquire,
         pipeline,
         asyncio.get_running_loop(),
         settings.LIVE_STREAM_PROCESS_FPS,
         settings.LIVE_STREAM_QUEUE_SIZE,
     )
-    if not opened:
+    if viewer is None:
         raise HTTPException(status_code=503, detail="Webcam not available")
-    return StreamingResponse(
-        generate_live_stream(live_session, pipeline, settings.LIVE_STREAM_DISPLAY_FPS),
-        media_type="multipart/x-mixed-replace; boundary=frame",
-    )
+    return LiveFeedResponse(live_session, viewer, pipeline, settings.LIVE_STREAM_DISPLAY_FPS)

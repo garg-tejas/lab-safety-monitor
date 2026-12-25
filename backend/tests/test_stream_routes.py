@@ -63,6 +63,20 @@ def test_delete_cannot_escape_videos_dir(client, tmp_path):
     assert victim.exists()
 
 
+def test_uppercase_extensions_are_listed(client):
+    upload(client, "IMG_1.MOV")
+    assert [v["filename"] for v in client.get("/api/stream/videos").json()["videos"]] == ["IMG_1.MOV"]
+
+
+def test_deleting_a_video_forgets_its_finished_jobs_and_is_refused_while_one_is_open(client):
+    upload(client, "a.mp4")
+    job_id = stream.processing_manager.create_job("a.mp4")
+    assert client.delete("/api/stream/videos/a.mp4").status_code == 409
+    stream.processing_manager.update_job(job_id, status="completed")
+    assert client.delete("/api/stream/videos/a.mp4").status_code == 200
+    assert client.get("/api/stream/jobs").json() == {"jobs": []}
+
+
 def test_processed_list_is_not_shadowed_by_job_route(client):
     res = client.get("/api/stream/processed/list")
     assert res.status_code == 200 and res.json() == {"videos": []}

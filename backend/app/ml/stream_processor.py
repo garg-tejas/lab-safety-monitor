@@ -6,14 +6,16 @@ result drawn on it at `display_fps`.
 """
 
 import asyncio
+import itertools
 import logging
 import time
 from queue import Empty, Full, Queue
 from threading import Lock, Thread
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Set, Tuple
 
 import cv2
 import numpy as np
+from fastapi.responses import StreamingResponse
 
 from ..core.database import async_session
 from ..services.persistence import PersistenceManager
@@ -120,37 +122,46 @@ class LiveSession:
     def __init__(self, open_camera: Callable[[], Any] = lambda: cv2.VideoCapture(0)):
         self._open_camera = open_camera
         self._lock = Lock()
-        self._viewers = 0
+        self._viewers: Set[int] = set()
+        self._viewer_ids = itertools.count(1)
         self._capture: Optional[Any] = None
         self._thread: Optional[Thread] = None
         self._running = False
         self._frame: Optional[Tuple[int, np.ndarray]] = None
         self._processor: Optional[StreamProcessor] = None
 
-    def acquire(self, pipeline, loop, process_fps: float, queue_size: int) -> bool:
-        """Join the session. Returns False if the camera cannot be opened. Blocking."""
+    def acquire(self, pipeline, loop, process_fps: float, queue_size: int) -> Optional[int]:
+        """Join the session. Returns a viewer ID, or None if the camera cannot be opened. Blocking."""
         with self._lock:
+            viewer = next(self._viewer_ids)
             if self._running:
-                self._viewers += 1
-                return True
+                self._viewers.add(viewer)
+                return viewer
             self._close()  # the previous capture ended by itself, e.g. the camera was unplugged
             capture = self._open_camera()
             if not capture.isOpened():
                 capture.release()
-                return False
-            self._capture, self._frame, self._viewers, self._running = capture, None, 1, True
+                return None
+            self._capture, self._frame, self._viewers, self._running = capture, None, {viewer}, True
             self._processor = StreamProcessor(pipeline, queue_size=queue_size, loop=loop)
             self._processor.start()
             self._thread = Thread(target=self._capture_loop, args=(process_fps,), daemon=True, name="live-capture")
             self._thread.start()
-            return True
+            return viewer
 
-    def release(self) -> None:
-        """Leave the session; the last viewer closes the camera and the open events. Blocking."""
+    def release(self, viewer: int) -> None:
+        """Leave the session; the last viewer closes the camera and the open events. Blocking.
+
+        A viewer of an earlier session, whose camera died, has no say in the current one.
+        """
         with self._lock:
-            self._viewers = max(0, self._viewers - 1)
-            if self._viewers == 0:
-                self._close()
+            if viewer in self._viewers:
+                self._viewers.remove(viewer)
+                if not self._viewers:
+                    self._close()
+
+    def watching(self, viewer: int) -> bool:
+        return self._running and viewer in self._viewers
 
     def _close(self) -> None:
         self._running = False
@@ -195,18 +206,32 @@ class LiveSession:
 live_session = LiveSession()
 
 
-async def generate_live_stream(session: LiveSession, pipeline, display_fps: float):
-    """MJPEG parts for one viewer. The caller must have acquired `session`."""
+async def generate_live_stream(session: LiveSession, viewer: int, pipeline, display_fps: float):
+    """MJPEG parts for one viewer."""
     interval, sent = 1.0 / display_fps, 0
-    try:
-        while session.running:
-            started = time.monotonic()
-            rendered = await asyncio.to_thread(session.render, pipeline, sent)
-            if rendered:
-                sent, jpeg = rendered
-                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
-            await asyncio.sleep(max(0.001, interval - (time.monotonic() - started)))
-    finally:
-        # Closing joins threads that need this event loop, and this code may be running
-        # in a cancelled task, so it is handed to a thread instead of awaited.
-        Thread(target=session.release, daemon=True, name="live-release").start()
+    while session.watching(viewer):
+        started = time.monotonic()
+        rendered = await asyncio.to_thread(session.render, pipeline, sent)
+        if rendered:
+            sent, jpeg = rendered
+            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+        await asyncio.sleep(max(0.001, interval - (time.monotonic() - started)))
+
+
+class LiveFeedResponse(StreamingResponse):
+    """Releases the viewer when the response ends, even if the client left before the first frame."""
+
+    def __init__(self, session: LiveSession, viewer: int, pipeline, display_fps: float):
+        super().__init__(
+            generate_live_stream(session, viewer, pipeline, display_fps),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+        )
+        self.release = lambda: session.release(viewer)
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Closing joins threads that need this event loop, and this task may be cancelled,
+            # so it is handed to a thread instead of awaited.
+            Thread(target=self.release, daemon=True, name="live-release").start()

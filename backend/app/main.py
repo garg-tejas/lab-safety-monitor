@@ -14,8 +14,6 @@ def configure_logging() -> None:
     Strategy:
     - Root logger: WARNING (keeps third-party noise quiet)
     - app.*        : INFO  (our own code is fully visible)
-    - sqlalchemy.engine: WARNING — suppresses the per-query flood that
-      comes from echo=True in DEBUG mode; real DB errors still surface
     - uvicorn.*    : leave at their own defaults
     """
     fmt = "%(asctime)s  %(levelname)-8s  %(name)s: %(message)s"
@@ -30,14 +28,6 @@ def configure_logging() -> None:
 
     # Our application code — fully visible
     logging.getLogger("app").setLevel(logging.INFO)
-
-    # Silence SQLAlchemy per-query echo (errors/warnings still come through)
-    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
-    logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
-
-    # Keep uvicorn access / error logs at their natural level
-    logging.getLogger("uvicorn.error").setLevel(logging.INFO)
-    logging.getLogger("uvicorn.access").setLevel(logging.INFO)
 
 
 # Configure logging before any application imports so that loggers

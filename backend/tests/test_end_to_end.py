@@ -1,6 +1,7 @@
 """The real app, pipeline, tracker, filter and database, with scripted model output."""
 
 import asyncio
+import contextlib
 import threading
 import time
 
@@ -15,7 +16,7 @@ from app.core import database
 from app.main import app
 from app.ml import pipeline as pipeline_module
 from app.ml.pipeline import DetectionPipeline, is_sampled
-from app.ml.stream_processor import LiveSession, generate_live_stream
+from app.ml.stream_processor import LiveFeedResponse, LiveSession, generate_live_stream
 from app.models.event import ComplianceEvent
 
 FRAME = np.zeros((480, 640, 3), np.uint8)
@@ -106,9 +107,16 @@ def test_video_that_ends_during_a_violation(client, tmp_path):
 
     assert client.get("/api/stats/by-ppe").json() == [{"ppe_type": GOGGLES, "count": 1}]
     assert client.get("/api/events/recent/violations").json()[0]["id"] == event["id"]
+    replay = client.get(f"/api/stream/processed/{job['id']}/stream").content
+    assert replay.count(b"--frame") == job["processed_frames"] == 20
     snapshot = client.get(f"/api/events/{event['id']}/snapshot")
     assert snapshot.headers["content-type"] == "image/jpeg" and snapshot.content[:2] == b"\xff\xd8"
     assert client.get(f"/api/stream/processed/{job['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("query", ["stats/timeline?days=9999999", "events?page=999999999999999999", "persons?page=999999999999999999"])
+def test_out_of_range_numbers_are_rejected(client, query):
+    assert client.get(f"/api/{query}").status_code == 422
 
 
 def test_responses_do_not_reveal_server_paths(client, tmp_path):
@@ -204,29 +212,61 @@ async def test_live_viewers_share_one_camera_and_events_close_when_the_last_leav
     cameras = []
     session = LiveSession(lambda: cameras.append(FakeCamera()) or cameras[-1])
     loop = asyncio.get_running_loop()
-    streams = []
-    for _ in range(2):
-        assert await asyncio.to_thread(session.acquire, pipeline, loop, 50, 2)
-        streams.append(generate_live_stream(session, pipeline, 60))
+    viewers = [await asyncio.to_thread(session.acquire, pipeline, loop, 50, 2) for _ in range(2)]
+    streams = [generate_live_stream(session, viewer, pipeline, 60) for viewer in viewers]
     assert len(cameras) == 1
 
     first = await read_parts(streams[0], 40)
     await read_parts(streams[1], 5)
     assert len(set(first)) == 40  # every part is a new camera frame, not a repeat of the last result
 
-    await streams[0].aclose()
-    await asyncio.sleep(0.2)
+    await asyncio.to_thread(session.release, viewers[0])
+    await asyncio.to_thread(session.release, viewers[0])  # leaving twice does not count twice
     assert session.running and not cameras[0].released
 
-    await streams[1].aclose()
-    for _ in range(100):
-        if cameras[0].released:
-            break
-        await asyncio.sleep(0.05)
+    await asyncio.to_thread(session.release, viewers[1])
     assert cameras[0].released and not session.running
     async with database.async_session() as db:
         [event] = (await db.execute(select(ComplianceEvent))).scalars().all()
     assert event.is_ongoing is False and event.missing_ppe == [GOGGLES]
+
+
+async def test_viewer_of_a_dead_camera_cannot_close_the_next_session(app_db, monkeypatch):
+    await database.init_db()
+    pipeline, loop = install(monkeypatch), asyncio.get_running_loop()
+    cameras = [FakeCamera(), FakeCamera()]
+    opened = iter(cameras)
+    session = LiveSession(lambda: next(opened))
+    first = await asyncio.to_thread(session.acquire, pipeline, loop, 50, 2)
+    cameras[0].read = lambda: (False, None)
+    while session.running:
+        await asyncio.sleep(0.01)
+    second = await asyncio.to_thread(session.acquire, pipeline, loop, 50, 2)
+    await asyncio.to_thread(session.release, first)
+    assert session.watching(second) and not session.watching(first)
+    await asyncio.to_thread(session.release, second)
+    assert cameras[1].released
+
+
+async def test_camera_closes_when_the_client_left_before_the_first_frame(app_db, monkeypatch):
+    await database.init_db()
+    pipeline, camera = install(monkeypatch), FakeCamera()
+    session = LiveSession(lambda: camera)
+    viewer = await asyncio.to_thread(session.acquire, pipeline, asyncio.get_running_loop(), 50, 2)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        raise OSError("client is gone")
+
+    with contextlib.suppress(Exception):
+        await LiveFeedResponse(session, viewer, pipeline, 60)({"type": "http"}, receive, send)
+    for _ in range(100):
+        if camera.released:
+            break
+        await asyncio.sleep(0.05)
+    assert camera.released
 
 
 async def test_camera_that_cannot_open_is_reported(monkeypatch):
