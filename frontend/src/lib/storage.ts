@@ -11,7 +11,6 @@ const VERSION = "v1";
 export const STORAGE_KEYS = {
   SIDEBAR_COLLAPSED: `sentinelvision:sidebar-collapsed:${VERSION}`,
   THEME: `sentinelvision:theme:${VERSION}`,
-  SETTINGS: `sentinelvision:settings:${VERSION}`,
   API_KEY: `sentinelvision:api-key:${VERSION}`,
 } as const;
 
@@ -116,10 +115,8 @@ export function migrateStorageKeys(): void {
   const migrations: Array<{ old: string; new: string }> = [
     { old: "marketwise-sidebar-collapsed", new: STORAGE_KEYS.SIDEBAR_COLLAPSED },
     { old: "marketwise-theme", new: STORAGE_KEYS.THEME },
-    { old: "marketwise-settings", new: STORAGE_KEYS.SETTINGS },
     { old: "sentinelvision-sidebar-collapsed", new: STORAGE_KEYS.SIDEBAR_COLLAPSED },
     { old: "sentinelvision-theme", new: STORAGE_KEYS.THEME },
-    { old: "sentinelvision-settings", new: STORAGE_KEYS.SETTINGS },
   ];
 
   for (const { old, new: newKey } of migrations) {

@@ -13,7 +13,7 @@ export function ViolationTimelineChart({ data, title = "Violation timeline" }: {
     {data.length ? <><div aria-hidden="true"><ResponsiveContainer width="100%" height={230} minWidth={0}>
       <AreaChart data={data} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="2 4" />
-        <XAxis dataKey="date" tickFormatter={(value) => new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} tick={axisStyle} tickLine={false} axisLine={false} dy={9} minTickGap={22} />
+        <XAxis dataKey="date" tickFormatter={(value) => new Date(`${value}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} tick={axisStyle} tickLine={false} axisLine={false} dy={9} minTickGap={22} />
         <YAxis allowDecimals={false} tick={axisStyle} axisLine={false} tickLine={false} />
         <Tooltip contentStyle={tooltipStyle} labelFormatter={(value) => String(value)} />
         <Area dataKey="violations" type="linear" stroke="var(--primary)" fill="var(--primary)" fillOpacity={.08} strokeWidth={2} isAnimationActive={false} />

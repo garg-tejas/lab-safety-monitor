@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { STORAGE_KEYS, getStorageItem, migrateStorageKeys, setStorageItem } from "@/lib/storage";
 import { useDemoMode } from "@/providers/demo-context";
 import { useMounted } from "@/hooks/use-mounted";
+import { useTheme } from "@/hooks/use-theme";
 
 const items = [
   { title: "Overview", href: "/dashboard", icon: LayoutDashboard, number: "01" },
@@ -23,8 +24,7 @@ export function Sidebar() {
   const [storedCollapsed, setCollapsed] = useState(() => getStorageItem(STORAGE_KEYS.SIDEBAR_COLLAPSED) === "true");
   const collapsed = mounted && storedCollapsed;
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [storedDark, setIsDark] = useState(() => getStorageItem(STORAGE_KEYS.THEME) !== "light");
-  const isDark = !mounted || storedDark;
+  const { isDark, setTheme } = useTheme();
   const menuRef = useRef<HTMLButtonElement>(null);
   const { isDemoMode, setDemoMode, isBackendAvailable, checkBackendStatus } = useDemoMode();
 
@@ -44,13 +44,6 @@ export function Sidebar() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
-
-  const toggleTheme = () => {
-    const dark = !isDark;
-    setIsDark(dark);
-    document.documentElement.classList.toggle("dark", dark);
-    setStorageItem(STORAGE_KEYS.THEME, dark ? "dark" : "light");
-  };
 
   const toggleMode = async () => {
     if (!isDemoMode) setDemoMode(true);
@@ -84,7 +77,7 @@ export function Sidebar() {
             <p>{isDemoMode ? "Simulated records. Prerecorded video." : "Camera and model readiness are checked when a feed starts."}</p>
             <button type="button" onClick={toggleMode}>{isDemoMode ? "Check live connection →" : "Use demonstration →"}</button>
           </div>
-          <button type="button" className="console-utility" onClick={toggleTheme} aria-label={isDark ? "Use light theme" : "Use dark theme"}>
+          <button type="button" className="console-utility" onClick={() => setTheme(isDark ? "light" : "dark")} aria-label={isDark ? "Use light theme" : "Use dark theme"}>
             {isDark ? <Sun size={17} /> : <Moon size={17} />}<span>{isDark ? "Light workspace" : "Dark workspace"}</span>
           </button>
           <button type="button" className="console-utility console-collapse" onClick={() => {

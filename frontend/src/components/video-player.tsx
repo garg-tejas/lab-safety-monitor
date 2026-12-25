@@ -24,17 +24,17 @@ import { cn } from "@/lib/utils";
 import { useDemoMode } from "@/providers/demo-context";
 import { demoVideos, demoProcessingJobs } from "@/lib/demo-data";
 
+const isActive = (job?: ProcessingJob) => job?.status === "pending" || job?.status === "processing";
+
 export function VideoProcessor() {
   const { isDemoMode } = useDemoMode();
   const [videos, setVideos] = useState<VideoFile[]>([]);
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [viewingJobId, setViewingJobId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const fetchVideos = useCallback(async () => {
@@ -50,37 +50,24 @@ export function VideoProcessor() {
     try {
       const result = isDemoMode ? await Promise.resolve(demoProcessingJobs) : (await api.getProcessingJobs()).jobs;
       setJobs(result);
-
-      const hasActiveJobs = result.some((j) => j.status === "processing" || j.status === "pending");
-      if (!hasActiveJobs && pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
     } catch (err) {
       console.error("Failed to fetch jobs:", err);
     }
   }, [isDemoMode]);
-
-  const startPolling = useCallback(() => {
-    if (isDemoMode) return; // Don't poll in demo mode
-    if (pollIntervalRef.current) return;
-    pollIntervalRef.current = setInterval(() => {
-      fetchJobs();
-    }, 1000);
-  }, [fetchJobs, isDemoMode]);
 
   useEffect(() => {
     // Fetch functions resolve before publishing their external records; this is not derived render state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchVideos();
     fetchJobs();
-
-    return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
-    };
   }, [fetchVideos, fetchJobs]);
+
+  const hasActiveJobs = jobs.some(isActive);
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const timer = setInterval(fetchJobs, 1000);
+    return () => clearInterval(timer);
+  }, [hasActiveJobs, fetchJobs]);
 
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -93,22 +80,12 @@ export function VideoProcessor() {
     }
 
     setIsUploading(true);
-    setUploadProgress(0);
     setError(null);
 
     try {
-      const progressInterval = setInterval(() => {
-        setUploadProgress((prev) => Math.min(prev + 10, 90));
-      }, 100);
-
       await api.uploadVideo(file);
-
-      clearInterval(progressInterval);
-      setUploadProgress(100);
-
       await fetchVideos();
       setIsUploading(false);
-      setUploadProgress(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
       setIsUploading(false);
@@ -128,7 +105,6 @@ export function VideoProcessor() {
       setError(null);
       await api.startProcessing(filename);
       await fetchJobs();
-      startPolling();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start processing");
     }
@@ -141,7 +117,7 @@ export function VideoProcessor() {
     }
     try {
       await api.deleteVideo(filename);
-      await fetchVideos();
+      await Promise.all([fetchVideos(), fetchJobs()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete video");
     }
@@ -331,14 +307,16 @@ export function VideoProcessor() {
               <div className="text-xs text-muted-foreground">
                 {viewingJob.processed_frames} frames processed
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-xs h-7"
-                onClick={() => setIsStreaming(!isStreaming)}
-              >
-                {isStreaming ? "Switch to Video File" : "Switch to Stream"}
-              </Button>
+              {!isDemoMode && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => setIsStreaming(!isStreaming)}
+                >
+                  {isStreaming ? "Switch to Video File" : "Switch to Stream"}
+                </Button>
+              )}
             </div>
           </div>
         )}
@@ -348,7 +326,7 @@ export function VideoProcessor() {
           <input
             ref={fileInputRef}
             type="file"
-            accept="video/mp4,video/avi,video/mov,video/mkv,video/webm"
+            accept=".mp4,.avi,.mov,.mkv,.webm"
             onChange={handleFileSelect}
             className="hidden"
             disabled={isUploading || isDemoMode}
@@ -369,7 +347,7 @@ export function VideoProcessor() {
               <>
                 <Loader2 className="w-8 h-8 text-primary animate-spin" />
                 <div className="text-center">
-                  <p className="font-medium">Uploading... {uploadProgress}%</p>
+                  <p className="font-medium">Uploading...</p>
                   <p className="text-sm text-muted-foreground mt-1">
                     Please wait while your video is being uploaded
                   </p>
@@ -389,16 +367,6 @@ export function VideoProcessor() {
               </>
             )}
           </button>
-          {isUploading && (
-            <div className="mt-3">
-              <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-primary rounded-full transition-all duration-300"
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Error display */}
@@ -529,7 +497,7 @@ export function VideoProcessor() {
                       variant="ghost"
                       onClick={() => handleDelete(video.filename)}
                       aria-label={`Delete ${video.filename}`}
-                      disabled={isProcessing || isDemoMode}
+                      disabled={isActive(job) || isDemoMode}
                       className="h-8 w-8 text-muted-foreground hover:text-danger hover:bg-danger/10"
                     >
                       <Trash2 className="w-4 h-4" />
